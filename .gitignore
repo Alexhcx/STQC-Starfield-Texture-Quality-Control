@@ -12,6 +12,7 @@ build.ninja
 .ninja_deps
 .ninja_log
 .vs/
+.vscode/
 *.user
 *.suo
 *.sln.docstates
