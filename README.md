@@ -1,0 +1,186 @@
+# STQC — Starfield Texture Quality Control
+
+![Starfield](https://img.shields.io/badge/Starfield-1.16.244-blue)
+![SFSE](https://img.shields.io/badge/SFSE-C%2B%2B23-orange)
+![Plugin](https://img.shields.io/badge/Plugin-ESL%20Flagged-brightgreen)
+![License](https://img.shields.io/badge/License-GPLv3-blue.svg)
+
+## Table of Contents
+
+- [What is STQC?](#what-is-stqc)
+- [Key Features](#key-features)
+- [Gameplay Options Explained](#gameplay-options-explained)
+- [Advanced STQC.ini Settings](#advanced-stqcini-settings)
+- [Compatibility](#compatibility)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Feedback & Testing Across GPUs](#feedback--testing-across-gpus)
+- [Credits](#credits)
+- [License & Source Code](#license--source-code)
+
+---
+
+## What is STQC?
+
+Starfield does not include a real **Texture Quality** setting in its Display menu. Instead, the engine relies on a dynamic texture streamer (`ScreenSizeBasedLOD`) that automatically shifts mipmap levels behind the scenes — which often leads to two opposite problems:
+
+- **On 6–8 GB VRAM GPUs:** The game can oversubscribe the DXGI VRAM budget (especially in dense cities like New Atlantis or when opening Pause/Inventory menus), causing Windows DX12/WDDM to silently page active render targets into System RAM over PCIe — resulting in severe stuttering or the infamous **100% GPU / 1 FPS menu lock**.
+- **On 10–16 GB+ VRAM GPUs (or players who want sharper visuals):** The vanilla streamer can feel overly conservative (`34 MB/cycle` streaming speed and aggressive mip degradation).
+
+**STQC (Starfield Texture Quality Control)** solves this by giving you live, bidirectional control over Starfield's texture streamer directly inside **Settings → Gameplay Options**, powered by a native SFSE C++23 plugin (`STQC.dll`) with verified engine hooks and an automatic DXGI VRAM Watchdog.
+
+---
+
+## Key Features
+
+- **Live Bidirectional Texture Quality Control:** Scale textures down to save VRAM (`512px`, `1K`, `2K`) or push them up (`4K Safe`, `Ultra 4K+`) live in-game — changes apply immediately and auto-save to `STQC.ini` so they take effect from boot.
+- **100% Uniform Distance Curve Across All Presets:** Uses native inline hooks on `DegradeLevel_Calc1/2/3` so every preset shares the exact same vanilla distance & screen-size curve (`12.5 / 25 / 50 / 100 m`), shifting only the final mip level cleanly. No inverted LOD distances or broken kiosks/flags/billboards.
+- **Built-in Menu Lag Fix:** Hooks `ScreenSizeBasedLOD::Tick` to pause background texture streaming while Pause, Inventory, Data, Container, Barter, StarMap, and other heavy fullscreen menus are open (with a configurable `300 ms` post-close cooldown). Automatically bypasses the pause if VRAM usage is `≥ 90%` of budget so textures can still evict immediately under pressure.
+- **Automatic DXGI VRAM Watchdog (Anti-1-FPS):** Polls `IDXGIAdapter3::QueryVideoMemoryInfo` every `250 ms` to monitor real VRAM usage against your GPU's Windows DXGI budget. If VRAM hits the budget cliff, STQC temporarily steps down texture mip levels to prevent WDDM System-RAM paging (1 FPS lock) and automatically restores your preset once VRAM recovers.
+- **Zero Vanilla Edits:** `STQC.esm` is a Light Master (ESL-flagged) plugin with zero vanilla record overrides. Localized in English, Brazilian Portuguese, and all 9 Starfield locales.
+
+---
+
+## Gameplay Options Explained
+
+Open **Settings → Gameplay Options** and scroll to **STQC - Texture Quality Control**:
+
+### 1. STQC: Texture Quality
+
+| Preset | Target Tier / VRAM | Mip Offset | Description |
+| :--- | :--- | :---: | :--- |
+| **DYNAMIC (VANILLA)** | Vanilla | `0` | Restores Bethesda's exact default dynamic streamer values. |
+| **VERY LOW** | 512px / 4 GB | `+3` | Maximum VRAM savings. Ideal for 4 GB GPUs or extreme VRAM relief. |
+| **LOW** *(DEFAULT)* | 1K / 6–8 GB | `+2` | Recommended safe default for 6–8 GB VRAM GPUs. Leaves generous VRAM headroom to prevent stuttering and 1 FPS menu spikes even in New Atlantis. |
+| **MEDIUM** | 2K / 8 GB | `+1` | Balanced 2K tier for 8 GB GPUs. Sharper than 1K. |
+| **HIGH** | 4K Safe / 10–12 GB | `0` | Full close-up resolution while still respecting GPU VRAM limits. Recommended for 10–12 GB+ GPUs. |
+| **ULTRA** | 4K+ Mid-Range / 16 GB+ | `-1` | Sharper mid-range and disables GPU budget throttling (`bIgnoreGPUBudget = 1`). Requires 16 GB+ VRAM. |
+
+> [!WARNING]
+> **MEDIUM (2K / 8 GB VRAM)** may cause VRAM pressure or stuttering in large cities like New Atlantis — especially with Frame Generation or High/Ultra Shadows enabled.
+
+### 2. STQC: Texture Streaming Speed
+
+Controls how many megabytes of textures the streamer can load (`+`) or evict (`-`) per cycle (vanilla is `34 MB`):
+
+| Option | Rate | Description |
+| :--- | :--- | :--- |
+| **AUTO** *(DEFAULT)* | Preset-dependent | Follows your active preset (`+128 / -512 MB` on Low 1K & Medium 2K). |
+| **VANILLA** | `34 MB/iter` | Original conservative rate. |
+| **FAST** | `+128 / -512 MB/iter` | Nearly 4× faster texture loading with rapid `-512 MB` VRAM eviction to clear spikes in under a second. |
+| **VERY FAST** | `+256 / -512 MB/iter` | Great for fast NVMe SSDs and 10–12 GB+ GPUs. |
+| **INSTANT** | `512 MB/iter` | Maximum throughput for high-end GPUs. |
+
+### 3. STQC: VRAM Budget Policy
+
+Controls how much free VRAM headroom Starfield reserves below your Windows DXGI budget to absorb menu/city spikes:
+
+| Policy | Reserve / Target | Notes |
+| :--- | :--- | :--- |
+| **AUTO** *(DEFAULT)* | Preset-dependent | Follows your active preset (`Safe 768 / 1280 MB` on Low 1K & Medium 2K). |
+| **CONSERVATIVE (4–6 GB)** | `1024 MB` / `1536 MB` | Maximum headroom for 4–6 GB GPUs. |
+| **SAFE (8 GB VRAM)** | `768 MB` / `1280 MB` | Tuned to absorb Pause/Inventory menu spikes without spilling into System RAM. |
+| **AGGRESSIVE (10–12 GB)** | `256 MB` / `640 MB` | Tighter headroom for 10–12 GB GPUs. |
+| **IGNORE LIMIT (FORCE MAX)** | Disabled | Sets `bIgnoreGPUBudget = 1`. Not recommended for 8 GB GPUs. |
+
+### 4. STQC: Texture Sharpness (Mip Bias)
+
+Adjusts live per-frame `fMipBiasOffset:Display`:
+
+| Setting | Value |
+| :--- | :---: |
+| **SOFT** | `+0.50` |
+| **DEFAULT** | `0.00` |
+| **SHARP** *(8 GB DEFAULT)* | `-0.25` |
+| **VERY SHARP** | `-0.50` |
+| **MAXIMUM** | `-0.75` |
+
+---
+
+## Advanced `STQC.ini` Settings
+
+File location: `Data\SFSE\Plugins\STQC.ini`
+
+```ini
+bEnableMenuLagFix = 1
+iMenuLagCooldownMs = 300
+
+bEnableVramWatchdog = 1
+iVramWatchdogHoldMs = 3000
+
+bDebugLog = 1
+```
+
+- **`bEnableMenuLagFix` / `iMenuLagCooldownMs`:** Toggle or tune the built-in Menu Lag Fix.
+- **`bEnableVramWatchdog` / `iVramWatchdogHoldMs`:** Toggle or tune the automatic DXGI VRAM Watchdog.
+- **`bDebugLog`:** Writes detailed diagnostics (including your GPU name, DXGI Budget, and Watchdog events) to `Documents\My Games\Starfield\SFSE\Logs\STQC.log`.
+
+---
+
+## Compatibility
+
+- **Texture Packs / Retextures (1K / 2K / 4K):** 100% compatible. STQC controls the engine's mip-streaming tiering on top of any installed texture replacers.
+- **INI Tweaks / Performance Mods:** Compatible, but STQC will take priority over the specific texture streamer INI settings it manages (`bLimitStreamer`, `uiDefaultDegradeLevel`, `fTextureDegradeScreenSize0..3`, `fLODDegradeDistance0..3`, `uiMinimumFreeBudget`, `uiUnderBudgetThresholdV2`, `fMipBiasOffset`, etc.).
+- **Starfield Version Safety:** Native hooks are verified for Starfield `1.16.244` with strict runtime byte-signature checks. If a future game update changes those bytes, STQC will safely skip native hooks (never crashing) and fall back to INI mode.
+
+---
+
+## Requirements
+
+- **Starfield** `1.16.244`
+- **SFSE** (Starfield Script Extender)
+- **Address Library for SFSE Plugins**
+- **Starfield Freeze fix** *(Soft requirement)*
+- **Starfield Engine Fixes** *(Soft requirement)*
+
+---
+
+## Installation
+
+The archive uses the standard `Data\` root layout and works out of the box with all installation methods:
+
+- **Mod Organizer 2 (MO2):** Install normally via archive (MO2 automatically detects the `Data\` folder).
+- **Vortex:** Install normally via archive and deploy.
+- **Manual:** Extract the contents into your root `Starfield\` folder so the files land inside `Starfield\Data\`:
+  ```text
+  Starfield\Data\
+  ├── STQC.esm
+  ├── STQC - Main.ba2
+  └── SFSE\
+      └── Plugins\
+          ├── STQC.dll
+          └── STQC.ini
+  ```
+  Enable `STQC.esm` in your load order / Creations menu.
+
+> [!IMPORTANT]
+> Always launch Starfield via `sfse_loader.exe`.
+
+---
+
+## Feedback & Testing Across GPUs
+
+This mod was calibrated and tested on an 8 GB VRAM laptop GPU (**RTX 5070 Laptop** — `7123 MB` usable DXGI budget). Feedback from other desktop and laptop configurations (6 GB, 8 GB, 12 GB, 16 GB+, AMD & NVIDIA) is very welcome!
+
+If you report an issue or want to help tune the presets, please include:
+1. Your **GPU model**
+2. Your **Display settings** (especially Frame Generation and Shadows)
+3. Your log file: `Documents\My Games\Starfield\SFSE\Logs\STQC.log`
+
+---
+
+## Credits
+
+This work is based on **CommonLibSSE** created by **Ryan-rsm-McKenzie** under an MIT License. Without him putting that together, much of the joint Bethesda RE scene would be drastically different. The MIT License is kept for historical purposes only and the GPL governs this work. To the extent that you want the MIT licensed code, please reference CommonLibSSE and its forks.
+
+---
+
+## License & Source Code
+
+Copyright (C) 2026 **Alexhcx**
+
+This mod is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public License** as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+This project uses **CommonLibSF**, which is licensed under the GNU GPL v3.
+
+- **Source Code:** https://github.com/Alexhcx/STQC-Starfield-Texture-Quality-Control
