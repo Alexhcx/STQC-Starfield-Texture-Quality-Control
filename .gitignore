@@ -31,6 +31,10 @@ build.ninja
 *.zip
 *.7z
 
+# Spriggit quest directories include the source plugin's .esm suffix.
+!spriggit/Quests/
+!spriggit/Quests/**
+
 # Arquivos temporários e logs
 *.log
 *.dmp

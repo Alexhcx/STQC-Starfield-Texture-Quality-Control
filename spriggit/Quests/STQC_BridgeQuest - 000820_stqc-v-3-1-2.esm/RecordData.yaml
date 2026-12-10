@@ -1,0 +1,73 @@
+FormKey: 000820:stqc-v-3-1-2.esm
+EditorID: STQC_BridgeQuest
+FormVersion: 581
+VirtualMachineAdapter:
+  Scripts:
+  - Name: STQC_BridgeQuestScript
+    Properties:
+    - MutagenObjectType: ScriptObjectProperty
+      Name: STQC_Opt_TextureQuality
+      Object: 000801:stqc-v-3-1-2.esm
+    - MutagenObjectType: ScriptObjectProperty
+      Name: STQC_Opt_StreamingSpeed
+      Object: 000802:stqc-v-3-1-2.esm
+    - MutagenObjectType: ScriptObjectProperty
+      Name: STQC_Opt_VramPolicy
+      Object: 000803:stqc-v-3-1-2.esm
+    - MutagenObjectType: ScriptObjectProperty
+      Name: STQC_Opt_MipBias
+      Object: 000804:stqc-v-3-1-2.esm
+    - MutagenObjectType: ScriptObjectProperty
+      Name: STQC_Msg_DllMissing
+      Object: 000810:stqc-v-3-1-2.esm
+  Script:
+    Name: ''
+  Aliases:
+  - Property:
+      Name: ''
+      Object: 000820:stqc-v-3-1-2.esm
+      Alias: 0
+    Scripts:
+    - Name: STQC_BridgePlayerAlias
+      Properties:
+      - MutagenObjectType: ScriptObjectProperty
+        Name: BridgeQuest
+        Object: 000820:stqc-v-3-1-2.esm
+Name:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: 'STQC Native SFSE Bridge'
+  - Language: English
+    String: 'STQC Native SFSE Bridge'
+  - Language: Spanish
+    String: 'STQC Native SFSE Bridge'
+  - Language: French
+    String: 'STQC Native SFSE Bridge'
+  - Language: Italian
+    String: 'STQC Native SFSE Bridge'
+  - Language: Japanese
+    String: 'STQC Native SFSE Bridge'
+  - Language: Polish
+    String: 'STQC Native SFSE Bridge'
+  - Language: Portuguese_Brazil
+    String: 'STQC Ponte Nativa SFSE'
+  - Language: Russian
+    String: 'STQC Нативный мост SFSE'
+  - Language: ChineseSimplified
+    String: 'STQC Native SFSE Bridge'
+Data:
+  Flags:
+  - StartGameEnabled
+  - StartsEnabled
+  - RunOnce
+  Unused: 0x000000
+UnusedConditions: []
+Aliases:
+- MutagenObjectType: QuestReferenceAlias
+  ID: 0
+  Name: Player
+  Flags: []
+  ALFG: 0
+  UniqueActor: 000007:Starfield.esm
+  VoiceTypes: Null
