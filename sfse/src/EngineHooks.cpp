@@ -1,0 +1,4836 @@
+	// Copyright (C) 2026  alexhcx
+
+    //This program is free software: you can redistribute it and/or modify
+    //it under the terms of the GNU General Public License as published by
+    //the Free Software Foundation, either version 3 of the License, or
+    //(at your option) any later version.
+
+    //This program is distributed in the hope that it will be useful,
+    //but WITHOUT ANY WARRANTY; without even the implied warranty of
+    //MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    //GNU General Public License for more details.
+		
+	//You should have received a copy of the GNU General Public License
+    //along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+	//Source code: https://github.com/Alexhcx/STQC-Starfield-Texture-Quality-Control
+	//Email me: ale.df.hc@gmail.com
+
+#include "EngineHooks.h"
+#include "Version.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <d3d12.h>
+#include <dxgi1_4.h>
+#include <filesystem>
+#include <fstream>
+#include <intrin.h>
+#include <Psapi.h>
+#include <shared_mutex>
+#include <thread>
+#include <TlHelp32.h>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+#include <winver.h>
+#include <wrl/client.h>
+
+// Windows wingdi.h defines ERROR as 0, colliding with REX::ERROR
+#ifdef ERROR
+#	undef ERROR
+#endif
+
+namespace STQC
+{
+	namespace
+	{
+		// -------------------------------------------------------------------------
+		// Verified Starfield.exe v1.16.244 RVAs (ImageBase = 0x140000000)
+		// Every site is verified against its exact expected machine-code bytes
+		// before patching so future exe updates never crash.
+		// -------------------------------------------------------------------------
+		constexpr std::uintptr_t kRvaSpinlockAcquire         = 0x00323460;  // 16 bytes (BlockAllocator / Streamline spinlock acquire)
+		constexpr std::uintptr_t kRvaOnDisplaySettingChanged = 0x0083CF60;  // 24 bytes (OnDisplaySettingChanged(RE::Setting*) — updates view FG/Upscaler + SL DLSS-G swapchain)
+		constexpr std::uintptr_t kRvaEndOfFrameTrimCtx       = 0x029116FC;  // 10 bytes (lea rcx,[rbp-11h]; call 0x1429110C0; nop)
+		constexpr std::uintptr_t kRvaEndOfFrameTrimCall      = 0x02911700;  // 5 bytes  (E8 BB F9 FF FF -> 0x1429110C0 EndOfFrame GlobalBlockTrim)
+		constexpr std::uintptr_t kRvaInvalidateRenderGraphs  = 0x029881C0;  // 16 bytes (InvalidateRenderGraphs — RenderThread)
+		constexpr std::uintptr_t kRvaFlushGpuQueues          = 0x02A0C560;  // 16 bytes (CommandQueueManager::FlushQueues(mgr, mask=0x7))
+		constexpr std::uintptr_t kRvaDeferredReleaseProcess  = 0x02A15440;  // 21 bytes (DeferredReleaseQueue::Process)
+		constexpr std::uintptr_t kRvaCheckBudgetCore         = 0x02A47CDA;  // 7 bytes  (mov rax, [0x1461FAC30] -> RenderCore)
+		constexpr std::uintptr_t kRvaCheckBudgetPending      = 0x02A47D15;  // 25 bytes (budgetState==3 pendingEvictionBytes check)
+		constexpr std::uintptr_t kRvaCheckBudgetMenu         = 0x02A47EB7;  // 28 bytes (CheckBudget::Tick -> bMenuOpen at LODState+0x38C3)
+		constexpr std::uintptr_t kRvaBlockSetResidencyPrio   = 0x02AE2150;  // 16 bytes (BlockAllocator::SetResidencyPriority)
+		constexpr std::uintptr_t kRvaBlockReleaseEmptySlabs  = 0x02AE2310;  // 16 bytes (BlockAllocator::ReleaseEmptySlabs)
+		constexpr std::uintptr_t kRvaRGPoolPurgeAll          = 0x02B0FBD0;  // 16 bytes (RenderGraphResourcePool::PurgeAll)
+		constexpr std::uintptr_t kRvaSortTexDecay       = 0x02A481AD;  // 9-byte patch site (32 bytes verified) in SortLODs texture callback
+		constexpr std::uintptr_t kRvaCalc1Clamp         = 0x02A48258;  // 14 bytes (DegradeLevel_Calc1)
+		constexpr std::uintptr_t kRvaCalc2ForceJmp      = 0x02A489A0;  // 2 bytes  (EB 5C -> EB 49)
+		constexpr std::uintptr_t kRvaCalc2Clamp         = 0x02A489EB;  // 19 bytes (DegradeLevel_Calc2)
+		constexpr std::uintptr_t kRvaCalc2EarlyBreak    = 0x02A48AD3;  // 5 bytes  (41 3B CC 7D 3D: cmp ecx, r12d; jge break)
+		constexpr std::uintptr_t kRvaCalc3Clamp         = 0x02A48D82;  // 24 bytes (DegradeLevel_Calc3)
+		constexpr std::uintptr_t kRvaTickThunk          = 0x02A4C250;  // 9 bytes  (add rcx, 10h; jmp 0x142A4BAE0)
+		constexpr std::uintptr_t kRvaTickThunkJmp       = 0x02A4C254;  // 5 bytes  (E9 87 F8 FF FF)
+		constexpr std::uintptr_t kRvaBA2CommitCall      = 0x024C2318;  // 5 bytes  (E8 43 8C 43 00 -> 0x1428FAF60)
+		constexpr std::uintptr_t kRvaBSResIdGen         = 0x027D7580;  // 13 bytes (BSResource::ID::GenerateFromPath prologue)
+		constexpr std::uintptr_t kRvaBindTexCall1       = 0x028F9353;  // 5 bytes  (E8 58 F4 10 00 -> 0x142A087B0)
+		constexpr std::uintptr_t kRvaBindTexCall2       = 0x028F9608;  // 5 bytes  (E8 A3 F1 10 00 -> 0x142A087B0)
+		constexpr std::uintptr_t kRvaPendingEvictBytes  = 0x05FC2D20;  // Global pending GPU texture eviction bytes (checked unsigned in budgetState==3)
+		constexpr std::uintptr_t kRvaTexBlockTable      = 0x061FAC28;  // Global BSStreamedTexture block table ptr
+		constexpr std::uintptr_t kRvaRenderCore         = 0x061FAC30;  // Global RenderCore ptr (+0xF8 -> VRAM budget struct)
+
+		constexpr std::uint32_t kMaxTrackedHandles = 131072;  // 128K handles -> 512 KB flat atomic table
+
+		// Packed 32-bit per-handle Smart Cap entry:
+		//  bits  0..7 : minDeg512 (smallest chunk with pixels <= 512*512)
+		//  bits  8..15: minDeg1K  (smallest chunk with pixels <= 1024*1024)
+		//  bits 16..23: minDeg2K  (smallest chunk with pixels <= 2048*2048)
+		//  bit  24    : valid (1 = populated)
+		//  bits 25..26: native resolution bucket (0=<=512px, 1=1K, 2=2K, 3=4K+)
+		//  bit  27    : source (1=exact BA2 header, 0=gpuResource/DDS fallback)
+		//  bit  28    : protected signage/kiosk/billboard/poster/screen/decal (promoted to 1K on Very Low)
+		//  bits 29..31: live currentDegrade (0..7) captured whenever BindTexDesc binds a new mip
+		constexpr std::uint32_t kEntryValidBit     = 1u << 24;
+		constexpr std::uint32_t kEntrySourceBA2    = 1u << 27;
+		constexpr std::uint32_t kEntryProtectedBit = 1u << 28;
+		constexpr std::uint32_t kEntryCurDegMask   = 7u << 29;
+
+		[[nodiscard]] constexpr std::uint32_t PackCapEntry(
+			std::uint8_t a_min512,
+			std::uint8_t a_min1K,
+			std::uint8_t a_min2K,
+			std::uint8_t a_bucket,
+			bool         a_fromBA2,
+			bool         a_protected,
+			std::uint8_t a_curDeg = 7) noexcept
+		{
+			return static_cast<std::uint32_t>(a_min512) |
+			       (static_cast<std::uint32_t>(a_min1K) << 8) |
+			       (static_cast<std::uint32_t>(a_min2K) << 16) |
+			       kEntryValidBit |
+			       ((static_cast<std::uint32_t>(a_bucket) & 3u) << 25) |
+			       (a_fromBA2 ? kEntrySourceBA2 : 0u) |
+			       (a_protected ? kEntryProtectedBit : 0u) |
+			       ((static_cast<std::uint32_t>(a_curDeg) & 7u) << 29);
+		}
+
+		[[nodiscard]] constexpr std::uint8_t ClassifyPixelBucket(std::uint64_t a_pixels) noexcept
+		{
+			if (a_pixels > 2048ULL * 2048ULL) {
+				return 3;  // 4K+ (> 4M px)
+			}
+			if (a_pixels > 1024ULL * 1024ULL) {
+				return 2;  // 2K (> 1M .. 4M px)
+			}
+			if (a_pixels > 512ULL * 512ULL) {
+				return 1;  // 1K (> 256K .. 1M px)
+			}
+			return 0;      // <= 512px
+		}
+
+		struct TexIdKey
+		{
+			std::uint32_t a;
+			std::uint32_t b;
+			std::uint32_t c;
+
+			bool operator==(const TexIdKey&) const noexcept = default;
+		};
+
+		struct TexIdHash
+		{
+			std::size_t operator()(const TexIdKey& k) const noexcept
+			{
+				std::uint64_t h = (static_cast<std::uint64_t>(k.a) << 32) | k.b;
+				h ^= static_cast<std::uint64_t>(k.c) * 0x9E3779B97F4A7C15ULL;
+				h ^= h >> 33;
+				h *= 0xFF51AFD7ED558CCDULL;
+				h ^= h >> 33;
+				return static_cast<std::size_t>(h);
+			}
+		};
+
+		// Flat lock-free O(1) handle table read by DegradeLevel_Calc1/2/3 on worker thread
+		alignas(64) std::atomic<std::uint32_t> g_texCapTable[kMaxTrackedHandles];
+		std::atomic<std::uint32_t>             g_maxSeenHandle{ 0 };
+
+		// Map from 12-byte texture ID -> packed BA2 cap entry (bridging BA2Commit -> BindTexDesc)
+		std::shared_mutex                                      g_ba2MapMutex;
+		std::unordered_map<TexIdKey, std::uint32_t, TexIdHash> g_ba2MetaByTexId;
+
+		// Set of protected signage/kiosk/billboard/poster/screen/decal TexIdKeys
+		// populated from both Data\*.ba2 DX10 indexes (async boot scan) and live BSResource::ID::GenerateFromPath
+		std::shared_mutex                           g_protectedIdMutex;
+		std::unordered_set<TexIdKey, TexIdHash>     g_protectedTexIds;
+		std::atomic<bool>                           g_ba2ScanStarted{ false };
+		std::atomic<bool>                           g_bsResIdHookInstalled{ false };
+		std::atomic<std::uint32_t>                  g_ba2ProtectedIndexed{ 0 };
+		std::atomic<std::uint32_t>                  g_runtimeProtectedIndexed{ 0 };
+		std::atomic<std::uint64_t>                  g_signagePromotedHits{ 0 };
+
+		std::uintptr_t g_exeBase = 0;
+
+		// Live degrade controls read directly by ComputeSmartDegrade
+		constexpr std::int32_t     kOffscreenWarmOff = 0xFF;
+		std::atomic<std::int32_t>  g_capTier{ -1 };          // -1=offset mode, 0=512px, 1=1K, 2=2K
+		std::atomic<bool>          g_smartCapEnabled{ true };
+		std::atomic<bool>          g_protectSignageOnVeryLow{ true };
+		std::atomic<bool>          g_warmOffscreenRequested{ false };
+		std::atomic<std::int32_t>  g_offscreenMaxDeg{ kOffscreenWarmOff };  // 1=FullWarm, 2=MedWarm, 0xFF=Off
+		std::atomic<std::int32_t>  g_userDegradeOffset{ 0 };
+		std::atomic<std::int32_t>  g_panicBoost{ 0 };
+		std::atomic<std::int32_t>  g_purgeBoost{ 0 };
+		std::atomic<bool>          g_watchdogSuspendedIgnoreBudget{ false };
+
+		// v3.0.1NV Emergency GPU/VRAM/RenderGraph/Upscaler Purge state machine (hotkey + auto-lockup)
+		enum class PurgeStage : std::uint8_t
+		{
+			Idle = 0,
+			FlushingTextures,    // Stage 1: Flush textures (+6 mip) + disable FG first (if active) + RenderGraph recompile
+			ResettingUpscaler,   // Stage 2: Toggle DLSS/FSR/XeSS -> CAS (2) (or Safe Nudge if strategy=2) + extended drain
+			RestoringPipeline,   // Stage 3: Restore DLSS/Upscaler + RenderGraph while textures stay flushed
+			RestoringFrameGen,   // Stage 4 (FG only): Restore DLSS-G while textures stay flushed so FG settles before re-streaming
+			RepulsingFrameGen    // Stage 4b (auto-recovery): If a >=400 ms hitch occurred during Stage 3/4, cycle FG 1->0->1 in clean VRAM
+		};
+		std::atomic<std::int32_t> g_purgeHotkeyVK{ 121 };  // Default VK_F10 (0x79); 0 = disabled
+		std::atomic<bool>         g_autoPurgeOnLockup{ true };
+		std::atomic<std::int32_t> g_purgeDlssStrategy{ 1 };  // 0=Legacy, 1=Ordered 4-Stage Reset [Default], 2=Safe Nudge
+		std::atomic<std::uint32_t> g_consecutiveSlowTicks{ 0 };
+		std::mutex                g_purgeMutex;
+		PurgeStage                g_purgeStage{ PurgeStage::Idle };
+		std::uint64_t             g_purgeStageStartMs{ 0 };
+		std::uint32_t             g_purgeStageTicks{ 0 };
+		std::uint64_t             g_lastPurgeFinishMs{ 0 };
+		bool                      g_purgeKeyWasDown{ false };
+		bool                      g_purgeWasAutoTrigger{ false };
+		bool                      g_purgeUseSafeNudge{ false };
+		std::uint32_t             g_purgeOrigMinDecrease{ 512 };
+		std::uint32_t             g_purgeOrigMinFreeBudget{ 768 };
+		bool                      g_purgeModifiedMinFree{ false };
+		bool                      g_purgeOrigIgnoreBudget{ false };
+		bool                      g_purgeModifiedIgnoreBudget{ false };
+		std::uint32_t             g_purgeOrigUpscaler{ 0 };
+		std::uint32_t             g_purgeOrigFrameGen{ 0 };
+		float                     g_purgeOrigResScale{ 1.0f };
+		bool                      g_purgeOrigRecompile{ false };
+		bool                      g_purgeModifiedUpscaler{ false };
+		bool                      g_purgeModifiedFrameGen{ false };
+		bool                      g_purgeHadFrameGen{ false };
+		bool                      g_purgeFgHitchSeen{ false };
+		std::uint32_t             g_purgeFgRepulseCount{ 0 };
+		bool                      g_purgeModifiedResScale{ false };
+		std::uint32_t             g_purgeTotalStages{ 3 };
+		DlssRuntimeInfo           g_purgeDlssInfo{};
+		std::uint64_t             g_purgeStartLocalMB{ 0 };
+		std::uint64_t             g_purgeStartBudgetMB{ 0 };
+		std::uint64_t             g_purgeStartSharedMB{ 0 };
+		bool                      g_purgeStageRtDone{ false };
+		std::uint64_t             g_purgeRtWaitStartMs{ 0 };
+		const char*               g_rtPurgeLabel{ "Purge" };
+
+		// v3.1.2 Render-Thread End-of-Frame Deep VRAM Purge & WDDM Residency Recovery
+		// Verified against Starfield.exe v1.16.244 signatures before binding/hooking.
+		using EndOfFrameTrimFn        = void(__fastcall*)(void* a_ctx);
+		using InvalidateRenderGraphFn = void(__fastcall*)();
+		using RGPoolPurgeAllFn        = void(__fastcall*)(void* a_rgPool);
+		using FlushGpuQueuesFn        = void(__fastcall*)(void* a_cmdQueueMgr, std::uint8_t a_mask);
+		using DeferredReleaseProcFn   = void(__fastcall*)(void* a_deferredQueue);
+		using BlockSetResPrioFn       = void(__fastcall*)(void* a_blockAlloc, void* a_devWrap, std::uint32_t a_prio);
+		using BlockReleaseEmptyFn     = void(__fastcall*)(void* a_blockAlloc, void* a_devWrap);
+		using SpinlockAcquireFn       = void(__fastcall*)(void* a_lock);
+		using WakeByAddressSingleFn   = void(WINAPI*)(PVOID a_addr);
+
+		EndOfFrameTrimFn           g_origEndOfFrameTrim     = nullptr;
+		InvalidateRenderGraphFn    g_invalidateRenderGraphs = nullptr;
+		RGPoolPurgeAllFn           g_rgPoolPurgeAll         = nullptr;
+		FlushGpuQueuesFn           g_flushGpuQueues         = nullptr;
+		DeferredReleaseProcFn      g_deferredReleaseProcess = nullptr;
+		BlockSetResPrioFn          g_blockSetResPrio        = nullptr;
+		BlockReleaseEmptyFn        g_blockReleaseEmpty      = nullptr;
+		SpinlockAcquireFn          g_spinlockAcquire        = nullptr;
+		WakeByAddressSingleFn      g_wakeByAddressSingle    = nullptr;
+		std::atomic<bool>          g_rtPurgeHookInstalled{ false };
+		std::atomic<std::uint32_t> g_rtPurgeReqSeq{ 0 };
+		std::atomic<std::uint32_t> g_rtPurgeDoneSeq{ 0 };
+		std::atomic<bool>          g_rtPurgeInProgress{ false };
+		std::atomic<std::uint64_t> g_lastProactivePrioBoostMs{ 0 };
+		std::atomic<std::uint64_t> g_lastReservedLocalBytes{ 0 };
+
+		// v3.0.3NV Post-Menu & Post-Purge DLSS-G Frame Generation Damper:
+		// Temporarily caps texture streaming burst (+34/-128 MB/iter) while DLSS-G re-initializes
+		// after closing PauseMenu/InventoryMenu (1.2s) or finishing a 4-stage Purge (2.0s) so
+		// 300-600 MB texture evictions never collide with DLSS-G swapchain/OF reallocation.
+		std::mutex                 g_fgDamperMutex;
+		std::atomic<std::uint64_t> g_fgDamperUntilMs{ 0 };
+		bool                       g_fgDamperActive{ false };
+		std::uint32_t              g_fgDamperOrigMaxInc{ 64 };
+		std::uint32_t              g_fgDamperOrigMinDec{ 512 };
+
+		// v3.0.1NV Passive NVIDIA DLSS / Override runtime detector & Auto KeepUpscalerInMenus state
+		std::mutex                g_dlssInfoMutex;
+		DlssRuntimeInfo           g_cachedDlssInfo{};
+		std::atomic<bool>         g_dlssFgActiveCached{ false };
+		std::atomic<bool>         g_dlssInitialLogEmitted{ false };
+		std::atomic<std::uint64_t> g_lastDlssRefreshMs{ 0 };
+		std::atomic<std::int32_t> g_keepUpscalerMode{ 2 };       // 0=Off, 1=AlwaysOn, 2=Auto
+		std::atomic<bool>         g_stqcForcedKeepUpscaler{ false };
+
+		// v3.1.1 Native DisplaySettingSync callback (0x14083CF60) for real live FG/Upscaler teardown
+		// Invoked on Starfield's Main Thread via SFSE::GetTaskInterface()->AddTask() so uiFrameGenerationTech
+		// and uiUpscalingTechnique changes genuinely execute Starfield's view update + DLSS-G/FSR3-FG swapchain
+		// rebuild + RenderGraph invalidation (verified by 24-byte prologue signature before binding).
+		using OnDisplaySettingChangedFn = void(__fastcall*)(RE::Setting*);
+		OnDisplaySettingChangedFn  g_onDisplaySettingChanged = nullptr;
+		std::atomic<std::uint32_t> g_purgePendingMainTasks{ 0 };
+
+		// v2.1.2 Engine pendingEvictionBytes (0x145FC2D20) self-heal & budgetState telemetry
+		// Verified against Starfield.exe machine code before binding; nullptr on mismatched exe versions.
+		volatile long long*                 g_pendingEvictPtr = nullptr;
+		const std::uint8_t* const*          g_renderCorePtr   = nullptr;
+		std::atomic<std::uint64_t>          g_lastPendingHealLogMs{ 0 };
+		std::atomic<std::uint64_t>          g_pendingEvictHeals{ 0 };
+		std::int64_t                        g_lastPendingEvictObserved{ 0 };
+		std::uint64_t                       g_pendingEvictStuckSinceMs{ 0 };
+
+		std::atomic<bool>          g_hooksAttempted{ false };
+		std::atomic<bool>          g_degradeHooksInstalled{ false };
+		std::atomic<bool>          g_smartCapHooksInstalled{ false };
+		std::atomic<bool>          g_menuDecayHookInstalled{ false };
+		std::atomic<bool>          g_menuLagHookInstalled{ false };
+		std::atomic<bool>          g_menuSinkRegistered{ false };
+		std::atomic<bool>          g_menuLagFixEnabled{ true };
+		std::atomic<bool>          g_menuLagDebugLog{ true };
+		std::atomic<std::uint32_t> g_menuCooldownMs{ 300 };
+
+		// Surgical SortLODs texture-decay guard shared state (read lock-free by x86-64 trampoline stub)
+		alignas(64) volatile std::uint8_t g_surgicalDecayEnabled{ 1 };
+		alignas(64) volatile std::uint8_t g_menuDecayCooldownFlag{ 0 };
+		alignas(64) volatile long long    g_menuDecayPreservedCount{ 0 };
+
+		// DXGI VRAM Watchdog state (polls IDXGIAdapter3::QueryVideoMemoryInfo every 250 ms)
+		constexpr std::uint64_t               kVramPollIntervalMs = 250;
+		std::once_flag                        g_dxgiInitOnce;
+		Microsoft::WRL::ComPtr<IDXGIAdapter3> g_dxgiAdapter3;
+		std::atomic<bool>                     g_dxgiReady{ false };
+		std::atomic<bool>                     g_vramWatchdogEnabled{ true };
+		std::atomic<bool>                     g_vramWatchdogDebugLog{ true };
+		std::atomic<std::uint32_t>            g_vramWatchdogHoldMs{ 3000 };
+		std::atomic<bool>                     g_vramHighPressure{ false };
+		std::atomic<bool>                     g_menuDecayYielding{ false };
+		std::atomic<std::uint64_t>            g_lastVramPollMs{ 0 };
+		std::atomic<std::uint64_t>            g_lastStatsLogMs{ 0 };
+		std::mutex                            g_vramMutex;
+		std::uint32_t                         g_overCliffPolls{ 0 };
+		std::uint32_t                         g_underRecoveryPolls{ 0 };
+		std::uint32_t                         g_menuDecayResumePolls{ 0 };
+		std::uint64_t                         g_lastStepMs{ 0 };
+		std::uint64_t                         g_warmCacheLastStepMs{ 0 };
+
+		// Menu-pause / menu-decay tracking state (updated on UI thread, read lock-free on streamer worker thread)
+		std::mutex                      g_menuMutex;
+		std::unordered_set<std::string> g_openPauseMenus;
+		std::atomic<bool>               g_isMenuPaused{ false };
+		std::atomic<bool>               g_is3DPreviewMenuOpen{ false };
+		std::atomic<bool>               g_isLoadingMenuOpen{ false };
+		std::atomic<bool>               g_isMainMenuOpen{ false };
+		std::atomic<std::uint64_t>      g_resumeAtTickMs{ 0 };
+		std::atomic<std::uint64_t>      g_skippedTicks{ 0 };
+		std::uint64_t                   g_menuDecaySessionStart{ 0 };
+		std::atomic<std::uint64_t>      g_lastTickMs{ 0 };
+		std::atomic<std::uint64_t>      g_lastHitchLogMs{ 0 };
+		std::string                     g_lastOpenedMenuName;
+
+		// Diagnostic Freeze Stack-Sampler state (off by default unless bFreezeStackSampler=1)
+		std::atomic<bool>               g_freezeSamplerEnabled{ false };
+		std::atomic<bool>               g_freezeSamplerStarted{ false };
+		std::atomic<DWORD>              g_mainThreadId{ 0 };
+		std::atomic<DWORD>              g_lastTickThreadId{ 0 };
+
+		using BSResIdGenFn = void (*)(TexIdKey* a_outId, const char* a_path);
+		BSResIdGenFn g_origBSResIdGen = nullptr;
+
+		[[nodiscard]] std::uint64_t ReadMenuDecayPreservedCount() noexcept
+		{
+			return static_cast<std::uint64_t>(_InterlockedCompareExchange64(&g_menuDecayPreservedCount, 0, 0));
+		}
+
+		struct StreamerTickPayload
+		{
+			volatile long* activeTaskCount;  // [rcx + 0x00] -> lock dec'd at end of ScreenSizeBasedLOD::Tick
+			void*          streamer;         // [rcx + 0x08]
+		};
+
+		using ScreenSizeTickFn = void (*)(StreamerTickPayload*);
+		ScreenSizeTickFn g_origScreenSizeTick = nullptr;
+
+		using BA2CommitFn = void (*)(
+			void*               a_texObjPtr,
+			void*               a_buf,
+			const std::uint8_t* a_ba2Header,
+			const std::uint8_t* a_chunkInfo,
+			std::uintptr_t      a_arg5,
+			std::uintptr_t      a_arg6,
+			std::uintptr_t      a_arg7,
+			std::uintptr_t      a_arg8,
+			std::uintptr_t      a_arg9,
+			std::uintptr_t      a_arg10);
+		BA2CommitFn g_origBA2Commit = nullptr;
+
+		using BindTexDescFn = void (*)(void* a_mgr, std::uint32_t a_handle, const std::uint8_t* a_gpuRes);
+		BindTexDescFn g_origBindTexDesc1 = nullptr;
+		BindTexDescFn g_origBindTexDesc2 = nullptr;
+
+		// Fallback legacy full-pause filter (used ONLY if the surgical SortLODs hook fails to match).
+		[[nodiscard]] bool IsPauseOnlyMenu(std::string_view a_name) noexcept
+		{
+			return a_name == "PauseMenu"sv;
+		}
+
+		// Surgical MenuDecayFix tracked menus: mirrors Bethesda's 8 bMenuOpen menus in 0x141A5A060
+		// plus BarterMenu and SpaceshipEditorMenu so post-close GPU readback cooldown (300 ms)
+		// protects world textures until the first 3D-world readback frames return.
+		// NOTE: LoadingMenu is intentionally EXCLUDED so old-cell textures decay & free VRAM on travel.
+		[[nodiscard]] bool IsDecayGuardedMenu(std::string_view a_name) noexcept
+		{
+			return a_name == "PauseMenu"sv ||
+			       a_name == "DataMenu"sv ||
+			       a_name == "InventoryMenu"sv ||
+			       a_name == "MapMenu"sv ||
+			       a_name == "GalaxyStarMapMenu"sv ||
+			       a_name == "ContainerMenu"sv ||
+			       a_name == "ChargenMenu"sv ||
+			       a_name == "DataSlateMenu"sv ||
+			       a_name == "BarterMenu"sv ||
+			       a_name == "SpaceshipEditorMenu"sv;
+		}
+
+		[[nodiscard]] bool IsHeavy3DPreviewMenu(std::string_view a_name) noexcept
+		{
+			return a_name == "InventoryMenu"sv ||
+			       a_name == "DataMenu"sv ||
+			       a_name == "ContainerMenu"sv ||
+			       a_name == "BarterMenu"sv ||
+			       a_name == "SpaceshipEditorMenu"sv ||
+			       a_name == "ChargenMenu"sv;
+		}
+
+		[[nodiscard]] std::uint64_t NowMs() noexcept
+		{
+			const auto now = std::chrono::steady_clock::now().time_since_epoch();
+			return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+		}
+
+		void UpdateMaxSeenHandle(std::uint32_t a_handle) noexcept
+		{
+			auto cur = g_maxSeenHandle.load(std::memory_order_relaxed);
+			while (a_handle > cur && !g_maxSeenHandle.compare_exchange_weak(cur, a_handle, std::memory_order_relaxed)) {
+			}
+		}
+
+		// -------------------------------------------------------------------------
+		// Signage / Kiosk / Billboard / Poster / Screen / Decal Path Classifier
+		// Protects readable/detailed small props at 1K quality on Very Low (512px).
+		// Zero heap allocations; runs on both async BA2 index scan and live BSResIdGen.
+		// -------------------------------------------------------------------------
+		[[nodiscard]] bool HasSignToken(std::string_view a_sv) noexcept
+		{
+			std::size_t pos = 0;
+			while ((pos = a_sv.find("sign"sv, pos)) != std::string_view::npos) {
+				bool excluded = false;
+				if (pos >= 2) {
+					const auto prev2 = a_sv.substr(pos - 2, 2);
+					if (prev2 == "de"sv || prev2 == "re"sv || prev2 == "as"sv || prev2 == "en"sv) {
+						excluded = true;
+					}
+				}
+				if (!excluded && pos + 6 <= a_sv.size()) {
+					const auto next2 = a_sv.substr(pos + 4, 2);
+					if (next2 == "al"sv || next2 == "at"sv) {
+						excluded = true;
+					}
+				}
+				if (!excluded) {
+					return true;
+				}
+				pos += 4;
+			}
+			return false;
+		}
+
+		[[nodiscard]] bool IsProtectedSignagePath(std::string_view a_rawPath) noexcept
+		{
+			if (a_rawPath.empty()) {
+				return false;
+			}
+
+			char        buf[512];
+			std::size_t len = 0;
+			for (char ch : a_rawPath) {
+				if (len >= sizeof(buf)) {
+					break;
+				}
+				if (ch == '\\') {
+					ch = '/';
+				} else if (ch >= 'A' && ch <= 'Z') {
+					ch = static_cast<char>(ch + ('a' - 'A'));
+				}
+				if (len == 0 && ch == '/') {
+					continue;
+				}
+				buf[len++] = ch;
+			}
+
+			const std::string_view p{ buf, len };
+
+			// Must be a texture path (if it has a folder prefix, ignore meshes/materials/etc. fast)
+			if (p.find("textures/lod/"sv) != std::string_view::npos ||
+			    p.find("/lod/"sv) != std::string_view::npos ||
+			    p.find("landscape/"sv) != std::string_view::npos ||
+			    p.find("planets/"sv) != std::string_view::npos ||
+			    p.find("terrain/"sv) != std::string_view::npos ||
+			    p.find("sky/"sv) != std::string_view::npos ||
+			    p.find("clothes/"sv) != std::string_view::npos ||
+			    p.find("actors/"sv) != std::string_view::npos ||
+			    p.find("water/"sv) != std::string_view::npos) {
+				return false;
+			}
+
+			if (p.find("textures/interface/"sv) != std::string_view::npos ||
+			    p.find("textures/setdressing/neon/"sv) != std::string_view::npos) {
+				return true;
+			}
+
+			static constexpr std::string_view kStrongKeywords[] = {
+				"signage"sv, "/signs/"sv, "sign_"sv, "_sign"sv,
+				"kiosk"sv, "billboard"sv, "poster"sv, "advert"sv,
+				"vending"sv, "splashscreen"sv, "terminal"sv,
+				"missionboard"sv, "bountyboard"sv, "graffiti"sv,
+				"magazine"sv, "mural"sv, "painting"sv, "placard"sv,
+				"banner"sv, "logo"sv, "label"sv, "screen"sv,
+				"display"sv, "monitor"sv, "graphic"sv, "dataslate"sv,
+				"slate_"sv, "_slate"sv, "/books/"sv, "book_"sv,
+				"menu_"sv, "holo"sv, "emblem"sv, "stencil"sv, "sticker"sv
+			};
+			for (const auto kw : kStrongKeywords) {
+				if (p.find(kw) != std::string_view::npos) {
+					return true;
+				}
+			}
+
+			if (HasSignToken(p)) {
+				return true;
+			}
+
+			if (p.find("decal"sv) != std::string_view::npos) {
+				static constexpr std::string_view kEnvDecalExclude[] = {
+					"impactdecal"sv, "grunge"sv, "blood"sv, "dirt"sv,
+					"puddle"sv, "stain"sv, "scorch"sv, "crack"sv,
+					"damage"sv, "wear"sv, "rust"sv, "moss"sv,
+					"frost"sv, "snow"sv, "oil"sv
+				};
+				for (const auto ex : kEnvDecalExclude) {
+					if (p.find(ex) != std::string_view::npos) {
+						return false;
+					}
+				}
+				return true;
+			}
+
+			return false;
+		}
+
+		[[nodiscard]] bool IsProtectedTexId(const TexIdKey& a_key) noexcept
+		{
+			std::shared_lock lock{ g_protectedIdMutex };
+			return g_protectedTexIds.contains(a_key);
+		}
+
+		void RegisterProtectedTexId(const TexIdKey& a_key) noexcept
+		{
+			{
+				std::shared_lock lock{ g_protectedIdMutex };
+				if (g_protectedTexIds.contains(a_key)) {
+					return;
+				}
+			}
+			std::unique_lock lock{ g_protectedIdMutex };
+			if (g_protectedTexIds.insert(a_key).second) {
+				g_runtimeProtectedIndexed.fetch_add(1, std::memory_order_relaxed);
+			}
+		}
+
+		void Hook_BSResIdGen(TexIdKey* a_outId, const char* a_path)
+		{
+			g_origBSResIdGen(a_outId, a_path);
+			// Fast exit for non-.dds resources ("dds\0" == 0x00736464)
+			if (!a_outId || !a_path || a_outId->b != 0x00736464u) {
+				return;
+			}
+			if (IsProtectedSignagePath(std::string_view{ a_path })) {
+				RegisterProtectedTexId(*a_outId);
+			}
+		}
+
+		void ScanSingleBA2ForSignage(
+			const std::filesystem::path& a_ba2Path,
+			std::vector<TexIdKey>&       a_outKeys)
+		{
+			std::ifstream fs(a_ba2Path, std::ios::binary);
+			if (!fs.is_open()) {
+				return;
+			}
+
+			std::uint8_t hdr[24]{};
+			if (!fs.read(reinterpret_cast<char*>(hdr), sizeof(hdr))) {
+				return;
+			}
+			if (std::memcmp(hdr, "BTDX", 4) != 0 || std::memcmp(hdr + 8, "DX10", 4) != 0) {
+				return;
+			}
+
+			std::uint32_t version = 0;
+			std::uint32_t numFiles = 0;
+			std::uint64_t nameTableOffset = 0;
+			std::memcpy(&version, hdr + 4, sizeof(version));
+			std::memcpy(&numFiles, hdr + 12, sizeof(numFiles));
+			std::memcpy(&nameTableOffset, hdr + 16, sizeof(nameTableOffset));
+
+			if (numFiles == 0 || numFiles > 500000 || nameTableOffset <= 24) {
+				return;
+			}
+
+			std::uint64_t extraHdrBytes = 0;
+			if (version == 2) {
+				extraHdrBytes = 8;
+			} else if (version == 3) {
+				extraHdrBytes = 12;
+			} else if (version == 1 || version == 7 || version == 8) {
+				extraHdrBytes = 0;
+			} else {
+				return;
+			}
+
+			// Pass 1: Read name table and find matching file indices
+			fs.seekg(0, std::ios::end);
+			const auto fileEnd = static_cast<std::uint64_t>(fs.tellg());
+			if (nameTableOffset >= fileEnd) {
+				return;
+			}
+			const auto nameTableSize = fileEnd - nameTableOffset;
+			if (nameTableSize == 0 || nameTableSize > 64ULL * 1024ULL * 1024ULL) {
+				return;
+			}
+
+			std::vector<char> nameBuf(static_cast<std::size_t>(nameTableSize));
+			fs.seekg(static_cast<std::streamoff>(nameTableOffset), std::ios::beg);
+			if (!fs.read(nameBuf.data(), static_cast<std::streamsize>(nameTableSize))) {
+				return;
+			}
+
+			std::vector<std::uint32_t> matchedIndices;
+			matchedIndices.reserve(256);
+			std::size_t cursor = 0;
+			for (std::uint32_t i = 0; i < numFiles; ++i) {
+				if (cursor + 2 > nameBuf.size()) {
+					return;
+				}
+				std::uint16_t strLen = 0;
+				std::memcpy(&strLen, nameBuf.data() + cursor, sizeof(strLen));
+				cursor += 2;
+				if (cursor + strLen > nameBuf.size()) {
+					return;
+				}
+				const std::string_view pathView{ nameBuf.data() + cursor, strLen };
+				cursor += strLen;
+				if (IsProtectedSignagePath(pathView)) {
+					matchedIndices.push_back(i);
+				}
+			}
+
+			if (matchedIndices.empty()) {
+				return;
+			}
+
+			// Pass 2: Read entry directory up to matchedIndices.back() to extract exact 12-byte TexIdKeys
+			fs.seekg(static_cast<std::streamoff>(24ULL + extraHdrBytes), std::ios::beg);
+			std::uint8_t       entryHdr[24]{};
+			std::uint8_t       chunkSkipBuf[256]{};
+			const std::uint32_t maxIdx = matchedIndices.back();
+			std::size_t         matchPos = 0;
+
+			for (std::uint32_t i = 0; i <= maxIdx; ++i) {
+				if (!fs.read(reinterpret_cast<char*>(entryHdr), sizeof(entryHdr))) {
+					return;
+				}
+				if (i == matchedIndices[matchPos]) {
+					TexIdKey key{};
+					std::memcpy(&key.a, entryHdr + 0, 4);
+					std::memcpy(&key.b, entryHdr + 4, 4);
+					std::memcpy(&key.c, entryHdr + 8, 4);
+					a_outKeys.push_back(key);
+					++matchPos;
+					if (matchPos >= matchedIndices.size()) {
+						break;
+					}
+				}
+				const std::uint8_t  numChunks = entryHdr[13];
+				std::uint16_t       chunkHdrSize = 0;
+				std::memcpy(&chunkHdrSize, entryHdr + 14, sizeof(chunkHdrSize));
+				const std::size_t skipBytes = static_cast<std::size_t>(numChunks) * static_cast<std::size_t>(chunkHdrSize);
+				if (skipBytes > 0) {
+					if (skipBytes <= sizeof(chunkSkipBuf)) {
+						if (!fs.read(reinterpret_cast<char*>(chunkSkipBuf), static_cast<std::streamsize>(skipBytes))) {
+							return;
+						}
+					} else {
+						fs.seekg(static_cast<std::streamoff>(skipBytes), std::ios::cur);
+						if (!fs.good()) {
+							return;
+						}
+					}
+				}
+			}
+		}
+
+		void StartBA2SignageScanAsync()
+		{
+			if (g_ba2ScanStarted.exchange(true, std::memory_order_acq_rel)) {
+				return;
+			}
+
+			std::thread([]() {
+				const auto t0 = NowMs();
+
+				wchar_t exePathBuf[MAX_PATH]{};
+				const DWORD pathLen = GetModuleFileNameW(nullptr, exePathBuf, MAX_PATH);
+				if (pathLen == 0 || pathLen >= MAX_PATH) {
+					REX::WARN("STQC v2.0 Signage1K: failed to resolve Starfield.exe path for BA2 scan.");
+					return;
+				}
+
+				const std::filesystem::path dataDir = std::filesystem::path{ exePathBuf }.parent_path() / L"Data";
+				std::error_code             ec;
+				if (!std::filesystem::exists(dataDir, ec)) {
+					REX::WARN("STQC v2.0 Signage1K: Data directory not found for BA2 scan.");
+					return;
+				}
+
+				std::vector<TexIdKey> collected;
+				collected.reserve(8192);
+				std::uint32_t scannedArchives = 0;
+
+				for (const auto& entry : std::filesystem::directory_iterator(dataDir, ec)) {
+					if (ec) {
+						break;
+					}
+					if (!entry.is_regular_file(ec)) {
+						continue;
+					}
+					const auto& path = entry.path();
+					auto        ext  = path.extension().wstring();
+					std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) {
+						return (c >= L'A' && c <= L'Z') ? static_cast<wchar_t>(c + (L'a' - L'A')) : c;
+					});
+					if (ext != L".ba2") {
+						continue;
+					}
+
+					auto fname = path.filename().wstring();
+					std::transform(fname.begin(), fname.end(), fname.begin(), [](wchar_t c) {
+						return (c >= L'A' && c <= L'Z') ? static_cast<wchar_t>(c + (L'a' - L'A')) : c;
+					});
+					if (fname.find(L"lodtextures") != std::wstring::npos ||
+					    fname.find(L"generatedtextures") != std::wstring::npos) {
+						continue;
+					}
+
+					++scannedArchives;
+					ScanSingleBA2ForSignage(path, collected);
+				}
+
+				std::uint32_t inserted = 0;
+				{
+					std::unique_lock lock{ g_protectedIdMutex };
+					g_protectedTexIds.reserve(g_protectedTexIds.size() + collected.size());
+					for (const auto& k : collected) {
+						if (g_protectedTexIds.insert(k).second) {
+							++inserted;
+						}
+					}
+				}
+				g_ba2ProtectedIndexed.store(inserted, std::memory_order_release);
+
+				// Retroactively tag any BA2 metadata entries committed while the scan was running
+				std::uint32_t retroTagged = 0;
+				{
+					std::unique_lock ba2Lock{ g_ba2MapMutex };
+					std::shared_lock protLock{ g_protectedIdMutex };
+					for (auto& [key, packed] : g_ba2MetaByTexId) {
+						if ((packed & kEntryProtectedBit) == 0 && g_protectedTexIds.contains(key)) {
+							packed |= kEntryProtectedBit;
+							++retroTagged;
+						}
+					}
+				}
+
+				const auto elapsed = NowMs() - t0;
+				REX::INFO(
+					"STQC v2.1 Signage1K: scanned {} BA2 archives in {} ms (matched={}, new={}, retroTagged={}).",
+					scannedArchives,
+					elapsed,
+					collected.size(),
+					inserted,
+					retroTagged);
+			}).detach();
+		}
+
+		// -------------------------------------------------------------------------
+		// Core v2.0 Degrade Computation — called directly from DegradeLevel_Calc1/2/3.
+		// Pure integer, lock-free, O(1), zero allocations.
+		// -------------------------------------------------------------------------
+		std::uint32_t __fastcall ComputeSmartDegrade(
+			std::uint32_t a_handle,
+			std::uint32_t a_cx,
+			std::uint32_t a_maxDeg) noexcept
+		{
+			const auto maxDeg = static_cast<std::int32_t>(a_maxDeg & 0xFFu);
+			if ((a_cx & 0xFFFFu) == 0xFFFFu) {
+				const std::int32_t warmMax = g_offscreenMaxDeg.load(std::memory_order_relaxed);
+				if (warmMax < maxDeg &&
+				    g_panicBoost.load(std::memory_order_relaxed) == 0 &&
+				    g_purgeBoost.load(std::memory_order_relaxed) == 0) {
+					return static_cast<std::uint32_t>(warmMax);
+				}
+				return static_cast<std::uint32_t>(maxDeg);
+			}
+
+			std::int32_t       desired = static_cast<std::int32_t>(a_cx & 0xFFFFu);
+			const std::int32_t tier    = g_capTier.load(std::memory_order_relaxed);
+			const std::int32_t purge   = g_purgeBoost.load(std::memory_order_relaxed);
+			const std::int32_t panic   = g_panicBoost.load(std::memory_order_relaxed) + purge;
+
+			if (tier >= 0 && tier <= 2 && g_smartCapEnabled.load(std::memory_order_relaxed) && a_handle < kMaxTrackedHandles) {
+				const std::uint32_t packed = g_texCapTable[a_handle].load(std::memory_order_relaxed);
+				if ((packed & kEntryValidBit) != 0) {
+					// On Very Low (tier == 0 / 512px), keep signage/kiosks/billboards/posters/screens at 1K (tier 1).
+					// Presets above 1K (Low/Medium/High/Ultra) continue scaling upward normally.
+					// During an active Emergency Purge (purge > 0), let signage flush cleanly too.
+					const bool promoteSignage =
+						(purge == 0 &&
+						 tier == 0 &&
+						 (packed & kEntryProtectedBit) != 0 &&
+						 g_protectSignageOnVeryLow.load(std::memory_order_relaxed));
+					const std::int32_t effectiveTier = promoteSignage ? 1 : tier;
+					const std::int32_t capMin        = static_cast<std::int32_t>((packed >> (effectiveTier * 8)) & 0xFFu);
+					if (promoteSignage && capMin < static_cast<std::int32_t>(packed & 0xFFu)) {
+						g_signagePromotedHits.fetch_add(1, std::memory_order_relaxed);
+					}
+					if (desired < capMin) {
+						desired = capMin;
+					}
+					desired += panic;
+					return static_cast<std::uint32_t>(std::clamp(desired, 0, maxDeg));
+				}
+			}
+
+			// Uniform offset mode (Vanilla/High/Ultra, SmartCap disabled, or handle not yet seen)
+			desired += g_userDegradeOffset.load(std::memory_order_relaxed) + panic;
+			return static_cast<std::uint32_t>(std::clamp(desired, 0, maxDeg));
+		}
+
+		// -------------------------------------------------------------------------
+		// Hook 1: BA2 texture commit (0x1424C2318 -> 0x1428FAF60)
+		// Captures exact native (width, height) and per-chunk mip layout from BA2 headers.
+		// -------------------------------------------------------------------------
+		void Hook_BA2Commit(
+			void*               a_texObjPtr,
+			void*               a_buf,
+			const std::uint8_t* a_ba2Header,
+			const std::uint8_t* a_chunkInfo,
+			std::uintptr_t      a_arg5,
+			std::uintptr_t      a_arg6,
+			std::uintptr_t      a_arg7,
+			std::uintptr_t      a_arg8,
+			std::uintptr_t      a_arg9,
+			std::uintptr_t      a_arg10)
+		{
+			if (a_texObjPtr && a_ba2Header && a_chunkInfo && a_ba2Header[8] == 1) {
+				const std::uint16_t dim0      = *reinterpret_cast<const std::uint16_t*>(a_ba2Header + 0);
+				const std::uint16_t dim1      = *reinterpret_cast<const std::uint16_t*>(a_ba2Header + 2);
+				const std::uint8_t  numChunks = std::min<std::uint8_t>(a_chunkInfo[0x14], 4);
+
+				if (dim0 > 0 && dim1 > 0 && numChunks > 0) {
+					const std::uint8_t* chunkMips = a_chunkInfo + 0x10;
+					std::uint32_t       mip       = 0;
+					std::uint8_t        min512    = 0xFF;
+					std::uint8_t        min1K     = 0xFF;
+					std::uint8_t        min2K     = 0xFF;
+
+					for (std::uint8_t c = 0; c < numChunks; ++c) {
+						const std::uint64_t w  = std::max<std::uint64_t>(1, static_cast<std::uint64_t>(dim0) >> mip);
+						const std::uint64_t h  = std::max<std::uint64_t>(1, static_cast<std::uint64_t>(dim1) >> mip);
+						const std::uint64_t px = w * h;
+						if (min2K == 0xFF && px <= 2048ULL * 2048ULL) {
+							min2K = c;
+						}
+						if (min1K == 0xFF && px <= 1024ULL * 1024ULL) {
+							min1K = c;
+						}
+						if (min512 == 0xFF && px <= 512ULL * 512ULL) {
+							min512 = c;
+						}
+						mip += chunkMips[c];
+					}
+
+					const std::uint8_t lastChunk = static_cast<std::uint8_t>(numChunks - 1);
+					if (min2K == 0xFF) {
+						min2K = lastChunk;
+					}
+					if (min1K == 0xFF) {
+						min1K = lastChunk;
+					}
+					if (min512 == 0xFF) {
+						min512 = lastChunk;
+					}
+
+					const std::uint64_t nativePixels = static_cast<std::uint64_t>(dim0) * static_cast<std::uint64_t>(dim1);
+					const std::uint8_t  bucket       = ClassifyPixelBucket(nativePixels);
+
+					if (const auto* texObj = *reinterpret_cast<const std::uint8_t* const*>(a_texObjPtr)) {
+						const TexIdKey key{
+							*reinterpret_cast<const std::uint32_t*>(texObj + 0x08),
+							*reinterpret_cast<const std::uint32_t*>(texObj + 0x0C),
+							*reinterpret_cast<const std::uint32_t*>(texObj + 0x10)
+						};
+						const bool          isProtected = IsProtectedTexId(key);
+						const std::uint32_t packed      = PackCapEntry(min512, min1K, min2K, bucket, true, isProtected);
+						{
+							std::unique_lock lock{ g_ba2MapMutex };
+							g_ba2MetaByTexId[key] = packed;
+						}
+
+						// If this texture already has a registered handle, update flat table immediately
+						const std::uint32_t handle = *reinterpret_cast<const std::uint32_t*>(texObj + 0x38);
+						if (handle < kMaxTrackedHandles) {
+							g_texCapTable[handle].store(packed, std::memory_order_relaxed);
+							UpdateMaxSeenHandle(handle);
+						}
+					}
+				}
+			}
+
+			g_origBA2Commit(a_texObjPtr, a_buf, a_ba2Header, a_chunkInfo, a_arg5, a_arg6, a_arg7, a_arg8, a_arg9, a_arg10);
+		}
+
+		void RecordHandleMetadata(std::uint32_t a_handle, const std::uint8_t* a_gpuRes) noexcept
+		{
+			if (a_handle >= kMaxTrackedHandles || g_exeBase == 0) {
+				return;
+			}
+
+			const auto* blockTablePtr = *reinterpret_cast<const std::uint8_t* const*>(g_exeBase + kRvaTexBlockTable);
+			if (!blockTablePtr) {
+				return;
+			}
+			const auto* blocks = *reinterpret_cast<const std::uint8_t* const* const*>(blockTablePtr + 0x48);
+			if (!blocks) {
+				return;
+			}
+			const std::uint32_t blockIdx = a_handle >> 6;
+			const std::uint32_t slot     = a_handle & 0x3Fu;
+			const auto*         block    = blocks[blockIdx];
+			if (!block) {
+				return;
+			}
+
+			// 1. Prefer exact BA2 chunk metadata captured by Hook_BA2Commit
+			const auto*    idBase = block + 0x400 + static_cast<std::size_t>(slot) * 12;
+			const TexIdKey key{
+				*reinterpret_cast<const std::uint32_t*>(idBase + 0),
+				*reinterpret_cast<const std::uint32_t*>(idBase + 4),
+				*reinterpret_cast<const std::uint32_t*>(idBase + 8)
+			};
+
+			std::uint32_t packed = 0;
+			{
+				std::shared_lock lock{ g_ba2MapMutex };
+				if (const auto it = g_ba2MetaByTexId.find(key); it != g_ba2MetaByTexId.end()) {
+					packed = it->second;
+				}
+			}
+
+			const std::uint8_t curDeg = block[0x300 + static_cast<std::size_t>(slot) * 4];
+			const std::uint8_t maxDeg = block[0x301 + static_cast<std::size_t>(slot) * 4];
+
+			if (packed != 0) {
+				if ((packed & kEntryProtectedBit) == 0 && IsProtectedTexId(key)) {
+					packed |= kEntryProtectedBit;
+				}
+				packed = (packed & ~kEntryCurDegMask) | ((static_cast<std::uint32_t>(curDeg) & 7u) << 29);
+				g_texCapTable[a_handle].store(packed, std::memory_order_relaxed);
+				UpdateMaxSeenHandle(a_handle);
+				return;
+			}
+
+			// 2. Fallback for loose .dds mod textures: read loaded dimensions from gpuResource (+0x48/+0x4A)
+			//    and reconstruct native dimensions via currentDegrade (+0x300).
+			if (!a_gpuRes) {
+				return;
+			}
+			const std::uint16_t curW = *reinterpret_cast<const std::uint16_t*>(a_gpuRes + 0x48);
+			const std::uint16_t curH = *reinterpret_cast<const std::uint16_t*>(a_gpuRes + 0x4A);
+			if (curW == 0 || curH == 0 || curDeg > 8) {
+				return;
+			}
+
+			const std::uint64_t nativeW = std::min<std::uint64_t>(16384ULL, static_cast<std::uint64_t>(curW) << curDeg);
+			const std::uint64_t nativeH = std::min<std::uint64_t>(16384ULL, static_cast<std::uint64_t>(curH) << curDeg);
+
+			auto calcMinDeg = [&](std::uint64_t a_maxPixels) noexcept -> std::uint8_t {
+				for (std::uint8_t d = 0; d <= maxDeg; ++d) {
+					const std::uint64_t w = std::max<std::uint64_t>(1, nativeW >> d);
+					const std::uint64_t h = std::max<std::uint64_t>(1, nativeH >> d);
+					if (w * h <= a_maxPixels) {
+						return d;
+					}
+				}
+				return maxDeg;
+			};
+
+			const std::uint8_t  min512      = calcMinDeg(512ULL * 512ULL);
+			const std::uint8_t  min1K       = calcMinDeg(1024ULL * 1024ULL);
+			const std::uint8_t  min2K       = calcMinDeg(2048ULL * 2048ULL);
+			const std::uint8_t  bucket      = ClassifyPixelBucket(nativeW * nativeH);
+			const bool          isProtected = IsProtectedTexId(key);
+			const std::uint32_t ddsVal      = PackCapEntry(min512, min1K, min2K, bucket, false, isProtected, curDeg);
+
+			g_texCapTable[a_handle].store(ddsVal, std::memory_order_relaxed);
+			UpdateMaxSeenHandle(a_handle);
+		}
+
+		void Hook_BindTexDesc1(void* a_mgr, std::uint32_t a_handle, const std::uint8_t* a_gpuRes)
+		{
+			g_origBindTexDesc1(a_mgr, a_handle, a_gpuRes);
+			RecordHandleMetadata(a_handle, a_gpuRes);
+		}
+
+		void Hook_BindTexDesc2(void* a_mgr, std::uint32_t a_handle, const std::uint8_t* a_gpuRes)
+		{
+			g_origBindTexDesc2(a_mgr, a_handle, a_gpuRes);
+			RecordHandleMetadata(a_handle, a_gpuRes);
+		}
+
+		[[nodiscard]] std::string WideToAscii(const wchar_t* a_ws)
+		{
+			std::string out;
+			if (!a_ws) {
+				return out;
+			}
+			for (std::size_t i = 0; a_ws[i] != L'\0' && i < 128; ++i) {
+				const wchar_t ch = a_ws[i];
+				out.push_back((ch >= 32 && ch <= 126) ? static_cast<char>(ch) : '?');
+			}
+			return out;
+		}
+
+		void EnsureDxgiAdapter()
+		{
+			std::call_once(g_dxgiInitOnce, []() {
+				// Load dxgi.dll dynamically so STQC.dll has zero static DXGI IAT dependency
+				// (improves compatibility with Linux/Proton vkd3d-proton/DXVK prefixes).
+				using CreateDXGIFactory1Fn = HRESULT(WINAPI*)(REFIID, void**);
+				HMODULE dxgiMod            = GetModuleHandleW(L"dxgi.dll");
+				if (!dxgiMod) {
+					dxgiMod = LoadLibraryW(L"dxgi.dll");
+				}
+				const auto createFactory1 =
+					dxgiMod
+						? reinterpret_cast<CreateDXGIFactory1Fn>(GetProcAddress(dxgiMod, "CreateDXGIFactory1"))
+						: nullptr;
+
+				Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+				if (!createFactory1 || FAILED(createFactory1(IID_PPV_ARGS(&factory))) || !factory) {
+					REX::WARN("STQC: CreateDXGIFactory1 failed or unavailable — DXGI VRAM Watchdog disabled.");
+					return;
+				}
+
+				Microsoft::WRL::ComPtr<IDXGIAdapter3> bestAdapter;
+				DXGI_ADAPTER_DESC1                    bestDesc{};
+				std::uint64_t                         bestDedicated = 0;
+				std::uint64_t                         bestUsage     = 0;
+
+				for (UINT idx = 0;; ++idx) {
+					Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter1;
+					if (factory->EnumAdapters1(idx, &adapter1) == DXGI_ERROR_NOT_FOUND) {
+						break;
+					}
+					if (!adapter1) {
+						continue;
+					}
+
+					DXGI_ADAPTER_DESC1 desc{};
+					if (FAILED(adapter1->GetDesc1(&desc))) {
+						continue;
+					}
+					if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0) {
+						continue;
+					}
+
+					Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter3;
+					if (FAILED(adapter1.As(&adapter3)) || !adapter3) {
+						continue;
+					}
+
+					DXGI_QUERY_VIDEO_MEMORY_INFO memInfo{};
+					const std::uint64_t usage =
+						SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memInfo))
+							? memInfo.CurrentUsage
+							: 0;
+
+					const std::uint64_t dedicated = static_cast<std::uint64_t>(desc.DedicatedVideoMemory);
+					if (!bestAdapter || dedicated > bestDedicated || (dedicated == bestDedicated && usage > bestUsage)) {
+						bestAdapter   = adapter3;
+						bestDesc      = desc;
+						bestDedicated = dedicated;
+						bestUsage     = usage;
+					}
+				}
+
+				if (!bestAdapter) {
+					REX::WARN("STQC: No hardware IDXGIAdapter3 found — DXGI VRAM Watchdog unavailable.");
+					return;
+				}
+
+				g_dxgiAdapter3 = bestAdapter;
+				g_dxgiReady.store(true, std::memory_order_release);
+
+				DXGI_QUERY_VIDEO_MEMORY_INFO localInfo{};
+				DXGI_QUERY_VIDEO_MEMORY_INFO nonLocalInfo{};
+				std::uint64_t                budgetMB    = 0;
+				std::uint64_t                usageMB     = 0;
+				std::uint64_t                sharedMB    = 0;
+				std::uint64_t                sharedBudg  = 0;
+				std::uint64_t                availResMB  = 0;
+				std::uint64_t                reservedMB  = 0;
+				if (SUCCEEDED(g_dxgiAdapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &localInfo))) {
+					budgetMB   = localInfo.Budget / (1024ULL * 1024ULL);
+					usageMB    = localInfo.CurrentUsage / (1024ULL * 1024ULL);
+					availResMB = localInfo.AvailableForReservation / (1024ULL * 1024ULL);
+					// v3.1.2: Claim WDDM physical VRAM reservation floor (up to 85% of DXGI Budget,
+					// strictly clamped to AvailableForReservation) so Windows VidMm protects Starfield's
+					// dedicated VRAM floor before background/DWM allocations force System RAM demotion.
+					const UINT64 targetRes = std::min<UINT64>(
+						localInfo.AvailableForReservation,
+						(localInfo.Budget * 85ULL) / 100ULL);
+					if (targetRes >= 512ULL * 1024ULL * 1024ULL &&
+					    SUCCEEDED(g_dxgiAdapter3->SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, targetRes))) {
+						g_lastReservedLocalBytes.store(targetRes, std::memory_order_relaxed);
+						reservedMB = targetRes / (1024ULL * 1024ULL);
+					}
+				}
+				if (SUCCEEDED(g_dxgiAdapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocalInfo))) {
+					sharedMB   = nonLocalInfo.CurrentUsage / (1024ULL * 1024ULL);
+					sharedBudg = nonLocalInfo.Budget / (1024ULL * 1024ULL);
+				}
+
+				REX::INFO(
+					"STQC: DXGI VRAM Watchdog attached to '{}' (Dedicated: {} MB, Local: {}/{} MB, Reserved: {}/{} MB, Shared: {}/{} MB).",
+					WideToAscii(bestDesc.Description),
+					bestDedicated / (1024ULL * 1024ULL),
+					usageMB,
+					budgetMB,
+					reservedMB,
+					availResMB,
+					sharedMB,
+					sharedBudg);
+			});
+		}
+
+		void RefreshDxgiVideoMemoryReservation() noexcept
+		{
+			if (!g_dxgiReady.load(std::memory_order_acquire) || !g_dxgiAdapter3) {
+				return;
+			}
+			DXGI_QUERY_VIDEO_MEMORY_INFO localInfo{};
+			if (FAILED(g_dxgiAdapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &localInfo))) {
+				return;
+			}
+			const UINT64 targetRes = std::min<UINT64>(
+				localInfo.AvailableForReservation,
+				(localInfo.Budget * 85ULL) / 100ULL);
+			if (targetRes < 512ULL * 1024ULL * 1024ULL) {
+				return;
+			}
+			const auto prev = g_lastReservedLocalBytes.load(std::memory_order_relaxed);
+			const auto diff = (targetRes >= prev) ? (targetRes - prev) : (prev - targetRes);
+			if (diff >= 64ULL * 1024ULL * 1024ULL) {
+				if (SUCCEEDED(g_dxgiAdapter3->SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, targetRes))) {
+					g_lastReservedLocalBytes.store(targetRes, std::memory_order_relaxed);
+				}
+			}
+		}
+
+		struct DxgiVramSnapshot
+		{
+			std::uint64_t localUsageMB{ 0 };
+			std::uint64_t localBudgetMB{ 0 };
+			std::uint64_t localPct{ 0 };
+			std::uint64_t nonLocalUsageMB{ 0 };
+			std::uint64_t nonLocalBudgetMB{ 0 };
+			bool          valid{ false };
+		};
+
+		[[nodiscard]] DxgiVramSnapshot QueryDxgiVram() noexcept
+		{
+			DxgiVramSnapshot snap{};
+			if (!g_dxgiReady.load(std::memory_order_acquire) || !g_dxgiAdapter3) {
+				return snap;
+			}
+
+			DXGI_QUERY_VIDEO_MEMORY_INFO localInfo{};
+			if (FAILED(g_dxgiAdapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &localInfo))) {
+				return snap;
+			}
+
+			snap.localBudgetMB = localInfo.Budget / (1024ULL * 1024ULL);
+			snap.localUsageMB  = localInfo.CurrentUsage / (1024ULL * 1024ULL);
+			if (snap.localBudgetMB < 1024ULL) {
+				return snap;
+			}
+			snap.localPct = (snap.localUsageMB * 100ULL) / snap.localBudgetMB;
+
+			DXGI_QUERY_VIDEO_MEMORY_INFO nonLocalInfo{};
+			if (SUCCEEDED(g_dxgiAdapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocalInfo))) {
+				snap.nonLocalUsageMB  = nonLocalInfo.CurrentUsage / (1024ULL * 1024ULL);
+				snap.nonLocalBudgetMB = nonLocalInfo.Budget / (1024ULL * 1024ULL);
+			}
+
+			snap.valid = true;
+			return snap;
+		}
+
+		struct EngineBudgetSnapshot
+		{
+			std::uint64_t effectiveBudgetMB{ 0 };
+			std::uint64_t usageMB{ 0 };
+			std::uint64_t underBudgetMB{ 0 };
+			std::uint8_t  budgetState{ 0 };
+			std::int64_t  pendingEvictBytes{ 0 };
+			bool          valid{ false };
+		};
+
+		[[nodiscard]] EngineBudgetSnapshot ReadEngineBudgetSnapshot() noexcept
+		{
+			EngineBudgetSnapshot snap{};
+			if (!g_pendingEvictPtr || !g_renderCorePtr) {
+				return snap;
+			}
+			snap.pendingEvictBytes = _InterlockedCompareExchange64(g_pendingEvictPtr, 0, 0);
+			const auto* renderCore = *g_renderCorePtr;
+			if (!renderCore) {
+				return snap;
+			}
+			const auto* budgetObj = *reinterpret_cast<const std::uint8_t* const*>(renderCore + 0xF8);
+			if (!budgetObj) {
+				return snap;
+			}
+			snap.effectiveBudgetMB = (*reinterpret_cast<const std::uint64_t*>(budgetObj + 0x08)) / (1024ULL * 1024ULL);
+			snap.usageMB           = (*reinterpret_cast<const std::uint64_t*>(budgetObj + 0x10)) / (1024ULL * 1024ULL);
+			snap.underBudgetMB     = (*reinterpret_cast<const std::uint64_t*>(budgetObj + 0x18)) / (1024ULL * 1024ULL);
+			snap.budgetState       = *reinterpret_cast<const std::uint8_t*>(budgetObj + 0x28);
+			snap.valid             = true;
+			return snap;
+		}
+
+		// -------------------------------------------------------------------------
+		// v3.1.2 Native GPU Pool Telemetry, Render-Thread Deep VRAM Purge & WDDM
+		// Residency Re-Promotion (all SEH helpers are strictly POD / zero C++ dtors).
+		// -------------------------------------------------------------------------
+		struct GpuPoolTelemetry
+		{
+			std::uint64_t d3d12maBlockMB{ 0 };
+			std::uint64_t d3d12maAllocMB{ 0 };
+			std::uint32_t rgSlabs{ 0 };
+			std::uint64_t rgMB{ 0 };
+			std::uint32_t slSlabs{ 0 };
+			std::uint64_t slMB{ 0 };
+			std::uint32_t gpuMgrSlabs{ 0 };
+			std::uint64_t gpuMgrMB{ 0 };
+			bool          valid{ false };
+		};
+
+		struct RtPurgeStats
+		{
+			GpuPoolTelemetry before{};
+			GpuPoolTelemetry after{};
+			std::uint32_t    rgAllocators{ 0 };
+			std::uint32_t    slAllocators{ 0 };
+			std::uint32_t    gpuMgrAllocators{ 0 };
+			std::uint32_t    prioRaisedHeaps{ 0 };
+			std::uint32_t    promotedDedHeaps{ 0 };
+			HRESULT          evictHr{ S_OK };
+			HRESULT          makeResHr{ S_OK };
+			bool             rgPurged{ false };
+			bool             ok{ false };
+		};
+
+		struct StarfieldSpinlock
+		{
+			void* ptr{ nullptr };
+
+			void Lock(void* a_lock) noexcept
+			{
+				if (a_lock && g_spinlockAcquire) {
+					g_spinlockAcquire(a_lock);
+					ptr = a_lock;
+				}
+			}
+
+			void Unlock() noexcept
+			{
+				if (ptr) {
+					_InterlockedExchangeAdd(reinterpret_cast<volatile long*>(ptr), -1);
+					if (g_wakeByAddressSingle) {
+						g_wakeByAddressSingle(ptr);
+					}
+					ptr = nullptr;
+				}
+			}
+		};
+
+		void InspectBlockAllocatorSEH(
+			const std::uint8_t* a_alloc,
+			std::uint32_t&      a_outSlabs,
+			std::uint64_t&      a_outBytes) noexcept
+		{
+			if (!a_alloc) {
+				return;
+			}
+			StarfieldSpinlock lock{};
+			__try {
+				if (*reinterpret_cast<const std::uint32_t*>(a_alloc + 0x20) != 1u) {
+					return;  // Only D3D12_HEAP_TYPE_DEFAULT (LOCAL VRAM)
+				}
+				if (a_alloc[0xCA] != 0) {
+					lock.Lock(const_cast<std::uint8_t*>(a_alloc + 0x50));
+				}
+				const auto* begin = *reinterpret_cast<const std::uint8_t* const*>(a_alloc + 0x00);
+				const auto* end   = *reinterpret_cast<const std::uint8_t* const*>(a_alloc + 0x08);
+				if (begin && end > begin) {
+					const auto count = static_cast<std::size_t>(end - begin) / 0x20u;
+					if (count <= 2048u) {
+						for (std::size_t i = 0; i < count; ++i) {
+							const auto* slab     = begin + i * 0x20u;
+							const auto* d3dAlloc = *reinterpret_cast<const std::uint8_t* const*>(slab + 0x08);
+							if (d3dAlloc) {
+								const auto sz = *reinterpret_cast<const std::uint64_t*>(d3dAlloc + 0x08);
+								if (sz <= (2ULL * 1024ULL * 1024ULL * 1024ULL)) {
+									++a_outSlabs;
+									a_outBytes += sz;
+								}
+							}
+						}
+					}
+				}
+				lock.Unlock();
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				lock.Unlock();
+			}
+		}
+
+		void ReadGpuPoolTelemetrySEH(GpuPoolTelemetry& a_out) noexcept
+		{
+			a_out = GpuPoolTelemetry{};
+			if (!g_renderCorePtr) {
+				return;
+			}
+			StarfieldSpinlock slMapLock{};
+			__try {
+				const auto* renderCore = *g_renderCorePtr;
+				if (!renderCore) {
+					return;
+				}
+				const auto* devWrap = *reinterpret_cast<const std::uint8_t* const*>(renderCore + 0x30);
+				if (!devWrap) {
+					return;
+				}
+
+				// 1. D3D12MA::AllocatorPimpl LOCAL committed block bytes & live suballoc bytes
+				const auto* d3d12maWrap = *reinterpret_cast<const std::uint8_t* const* const*>(devWrap + 0x420);
+				if (d3d12maWrap && *d3d12maWrap) {
+					const auto* pimpl     = *d3d12maWrap;
+					a_out.d3d12maBlockMB  = (*reinterpret_cast<const std::uint64_t*>(pimpl + 0x00)) / (1024ULL * 1024ULL);
+					a_out.d3d12maAllocMB  = (*reinterpret_cast<const std::uint64_t*>(pimpl + 0x20)) / (1024ULL * 1024ULL);
+					a_out.valid           = true;
+				}
+
+				// 2. RenderGraphResourcePool BlockAllocators (RenderCore+0xE0 -> *ptr -> +0x10/+0x18)
+				std::uint64_t rgBytes = 0;
+				const auto* rgPoolPtr = *reinterpret_cast<const std::uint8_t* const* const*>(renderCore + 0xE0);
+				if (rgPoolPtr && *rgPoolPtr) {
+					const auto* rgPool  = *rgPoolPtr;
+					const auto* buckets = *reinterpret_cast<const std::uint8_t* const*>(rgPool + 0x10);
+					const auto  bCount  = *reinterpret_cast<const std::uint64_t*>(rgPool + 0x18);
+					if (buckets && bCount > 0 && bCount <= 512u) {
+						for (std::uint64_t i = 0; i < bCount; ++i) {
+							const auto* entry = buckets + i * 0x18u;
+							if (*reinterpret_cast<const std::uint32_t*>(entry + 0x10) == 0xFFFFFFFFu) {
+								continue;
+							}
+							const auto* wrapper = *reinterpret_cast<const std::uint8_t* const* const*>(entry + 0x08);
+							if (wrapper && *wrapper) {
+								const auto* holder = reinterpret_cast<const std::uint8_t* const*>(*wrapper);
+								if (holder && *holder) {
+									InspectBlockAllocatorSEH(*holder, a_out.rgSlabs, rgBytes);
+								}
+							}
+						}
+					}
+				}
+				a_out.rgMB = rgBytes / (1024ULL * 1024ULL);
+
+				// 3. Streamline BlockAllocators (RenderCore+0x180 -> *ptr + 0x50 hash map)
+				std::uint64_t slBytes = 0;
+				const auto* slMgrPtr  = *reinterpret_cast<const std::uint8_t* const* const*>(renderCore + 0x180);
+				if (slMgrPtr && *slMgrPtr && g_spinlockAcquire && g_wakeByAddressSingle) {
+					const auto* slMap = (*slMgrPtr) + 0x50;
+					slMapLock.Lock(const_cast<std::uint8_t*>(slMap + 0x38));
+					const auto* entries = *reinterpret_cast<const std::uint8_t* const*>(slMap + 0x18);
+					const auto  eCount  = *reinterpret_cast<const std::uint64_t*>(slMap + 0x20);
+					if (entries && eCount > 0 && eCount <= 256u) {
+						for (std::uint64_t i = 0; i < eCount; ++i) {
+							const auto* entry = entries + i * 0x20u;
+							if (*reinterpret_cast<const std::uint32_t*>(entry + 0x18) == 0xFFFFFFFFu) {
+								continue;
+							}
+							const auto* holder = *reinterpret_cast<const std::uint8_t* const* const*>(entry + 0x10);
+							if (holder && *holder) {
+								InspectBlockAllocatorSEH(*holder, a_out.slSlabs, slBytes);
+							}
+						}
+					}
+					slMapLock.Unlock();
+				}
+				a_out.slMB = slBytes / (1024ULL * 1024ULL);
+
+				// 4. GlobalGpuMemoryManager (devWrap+0x430 -> +0x38..+0xA0) + devWrap+0x438
+				std::uint64_t gmBytes = 0;
+				const auto* alloc438  = *reinterpret_cast<const std::uint8_t* const*>(devWrap + 0x438);
+				if (alloc438) {
+					InspectBlockAllocatorSEH(alloc438, a_out.gpuMgrSlabs, gmBytes);
+				}
+				const auto* gpuMgr = *reinterpret_cast<const std::uint8_t* const*>(devWrap + 0x430);
+				if (gpuMgr) {
+					for (std::size_t off = 0x38; off <= 0xA0; off += 8) {
+						const auto* blk = *reinterpret_cast<const std::uint8_t* const*>(gpuMgr + off);
+						if (blk) {
+							InspectBlockAllocatorSEH(blk, a_out.gpuMgrSlabs, gmBytes);
+						}
+					}
+				}
+				a_out.gpuMgrMB = gmBytes / (1024ULL * 1024ULL);
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				slMapLock.Unlock();
+			}
+		}
+
+		void DrainBlockAllocatorEmptySlabsSEH(std::uint8_t* a_alloc, void* a_devWrap) noexcept
+		{
+			if (!a_alloc || !a_devWrap || !g_blockReleaseEmpty) {
+				return;
+			}
+			__try {
+				const std::uint8_t  useGrace = a_alloc[0xC9];
+				const std::uint8_t  grace    = useGrace ? a_alloc[0xC8] : 0u;
+				const std::uint32_t reps     = std::min<std::uint32_t>(static_cast<std::uint32_t>(grace) + 1u, 40u);
+				for (std::uint32_t r = 0; r < reps; ++r) {
+					g_blockReleaseEmpty(a_alloc, a_devWrap);
+				}
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+			}
+		}
+
+		void CollectBlockAllocatorHeapsSEH(
+			std::uint8_t*            a_alloc,
+			D3D12_RESIDENCY_PRIORITY a_priority,
+			bool                     a_collectDedicatedForPromote,
+			ID3D12Pageable**         a_prioHeaps,
+			D3D12_RESIDENCY_PRIORITY* a_prioVals,
+			std::uint32_t&           a_prioCount,
+			std::uint32_t            a_prioMax,
+			ID3D12Pageable**         a_dedHeaps,
+			std::uint32_t&           a_dedCount,
+			std::uint32_t            a_dedMax) noexcept
+		{
+			if (!a_alloc) {
+				return;
+			}
+			StarfieldSpinlock lock{};
+			__try {
+				if (*reinterpret_cast<const std::uint32_t*>(a_alloc + 0x20) != 1u) {
+					return;  // Only D3D12_HEAP_TYPE_DEFAULT (LOCAL VRAM)
+				}
+				if (a_alloc[0xCA] != 0) {
+					lock.Lock(a_alloc + 0x50);
+				}
+				const auto* begin = *reinterpret_cast<const std::uint8_t* const*>(a_alloc + 0x00);
+				const auto* end   = *reinterpret_cast<const std::uint8_t* const*>(a_alloc + 0x08);
+				if (begin && end > begin) {
+					const auto count = static_cast<std::size_t>(end - begin) / 0x20u;
+					if (count <= 2048u) {
+						for (std::size_t i = 0; i < count; ++i) {
+							const auto* slab     = begin + i * 0x20u;
+							const auto* d3dAlloc = *reinterpret_cast<const std::uint8_t* const*>(slab + 0x08);
+							if (!d3dAlloc) {
+								continue;
+							}
+							const std::uint32_t kind = *reinterpret_cast<const std::uint32_t*>(d3dAlloc + 0x4C) & 3u;
+							IUnknown*           raw  = nullptr;
+							if (kind == 1u) {
+								const auto* block = *reinterpret_cast<const std::uint8_t* const*>(d3dAlloc + 0x30);
+								if (block) {
+									raw = *reinterpret_cast<IUnknown* const*>(block + 0x38);
+								}
+							} else if (kind == 2u) {
+								raw = *reinterpret_cast<IUnknown* const*>(d3dAlloc + 0x40);
+							}
+							if (!raw) {
+								continue;
+							}
+
+							ID3D12Pageable* verified = nullptr;
+							if (FAILED(raw->QueryInterface(__uuidof(ID3D12Pageable), reinterpret_cast<void**>(&verified))) || !verified) {
+								continue;
+							}
+
+							// Add unique entry to priority batch (transfers COM ref if stored)
+							bool dupPrio = false;
+							for (std::uint32_t k = 0; k < a_prioCount; ++k) {
+								if (a_prioHeaps[k] == verified) {
+									if (static_cast<std::uint32_t>(a_priority) > static_cast<std::uint32_t>(a_prioVals[k])) {
+										a_prioVals[k] = a_priority;
+									}
+									dupPrio = true;
+									break;
+								}
+							}
+							bool keptRef = false;
+							if (!dupPrio && a_prioCount < a_prioMax) {
+								a_prioHeaps[a_prioCount] = verified;
+								a_prioVals[a_prioCount]  = a_priority;
+								++a_prioCount;
+								keptRef = true;
+							}
+
+							// For dedicated (kind == 2) Render-Thread-exclusive slabs, also queue for
+							// balanced 1:1 Evict + MakeResident WDDM re-promotion out of System RAM.
+							if (a_collectDedicatedForPromote && kind == 2u && a_dedCount < a_dedMax) {
+								bool dupDed = false;
+								for (std::uint32_t k = 0; k < a_dedCount; ++k) {
+									if (a_dedHeaps[k] == verified) {
+										dupDed = true;
+										break;
+									}
+								}
+								if (!dupDed) {
+									verified->AddRef();
+									a_dedHeaps[a_dedCount++] = verified;
+								}
+							}
+
+							if (!keptRef) {
+								verified->Release();
+							}
+						}
+					}
+				}
+				lock.Unlock();
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				lock.Unlock();
+			}
+		}
+
+		void BoostHotSlabsResidencySEH() noexcept
+		{
+			if (!g_renderCorePtr || !g_blockSetResPrio) {
+				return;
+			}
+			StarfieldSpinlock slMapLock{};
+			__try {
+				const auto* renderCore = *g_renderCorePtr;
+				if (!renderCore) {
+					return;
+				}
+				auto* devWrap = *reinterpret_cast<std::uint8_t* const*>(renderCore + 0x30);
+				if (!devWrap) {
+					return;
+				}
+
+				// Elevate RenderGraph DEFAULT slabs to D3D12_RESIDENCY_PRIORITY_HIGH (0xA0010000).
+				// Starfield's 0x142AE2150 is an in-memory no-op if slab->prio is already >= HIGH.
+				const auto* rgPoolPtr = *reinterpret_cast<const std::uint8_t* const* const*>(renderCore + 0xE0);
+				if (rgPoolPtr && *rgPoolPtr) {
+					const auto* rgPool  = *rgPoolPtr;
+					const auto* buckets = *reinterpret_cast<const std::uint8_t* const*>(rgPool + 0x10);
+					const auto  bCount  = *reinterpret_cast<const std::uint64_t*>(rgPool + 0x18);
+					if (buckets && bCount > 0 && bCount <= 512u) {
+						for (std::uint64_t i = 0; i < bCount; ++i) {
+							const auto* entry = buckets + i * 0x18u;
+							if (*reinterpret_cast<const std::uint32_t*>(entry + 0x10) == 0xFFFFFFFFu) {
+								continue;
+							}
+							const auto* wrapper = *reinterpret_cast<const std::uint8_t* const* const*>(entry + 0x08);
+							if (wrapper && *wrapper) {
+								const auto* holder = reinterpret_cast<std::uint8_t* const*>(*wrapper);
+								if (holder && *holder && *reinterpret_cast<const std::uint32_t*>((*holder) + 0x20) == 1u) {
+									g_blockSetResPrio(*holder, devWrap, 0xA0010000u);
+								}
+							}
+						}
+					}
+				}
+
+				// Elevate Streamline DEFAULT slabs to D3D12_RESIDENCY_PRIORITY_HIGH (0xA0010000).
+				const auto* slMgrPtr = *reinterpret_cast<const std::uint8_t* const* const*>(renderCore + 0x180);
+				if (slMgrPtr && *slMgrPtr && g_spinlockAcquire && g_wakeByAddressSingle) {
+					const auto* slMap = (*slMgrPtr) + 0x50;
+					slMapLock.Lock(const_cast<std::uint8_t*>(slMap + 0x38));
+					const auto* entries = *reinterpret_cast<const std::uint8_t* const*>(slMap + 0x18);
+					const auto  eCount  = *reinterpret_cast<const std::uint64_t*>(slMap + 0x20);
+					if (entries && eCount > 0 && eCount <= 256u) {
+						for (std::uint64_t i = 0; i < eCount; ++i) {
+							const auto* entry = entries + i * 0x20u;
+							if (*reinterpret_cast<const std::uint32_t*>(entry + 0x18) == 0xFFFFFFFFu) {
+								continue;
+							}
+							const auto* holder = *reinterpret_cast<std::uint8_t* const* const*>(entry + 0x10);
+							if (holder && *holder && *reinterpret_cast<const std::uint32_t*>((*holder) + 0x20) == 1u) {
+								g_blockSetResPrio(*holder, devWrap, 0xA0010000u);
+							}
+						}
+					}
+					slMapLock.Unlock();
+				}
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				slMapLock.Unlock();
+			}
+		}
+
+		void ExecuteRenderThreadDeepPurgeSEH(RtPurgeStats& a_out) noexcept
+		{
+			a_out = RtPurgeStats{};
+			if (!g_renderCorePtr || !g_flushGpuQueues) {
+				return;
+			}
+
+			ReadGpuPoolTelemetrySEH(a_out.before);
+
+			std::uint8_t*            deferredImpl = nullptr;
+			std::uint8_t             prevImm      = 0;
+			bool                     immModified  = false;
+			StarfieldSpinlock        slMapLock{};
+			ID3D12Device1*           dev1         = nullptr;
+			ID3D12Pageable*          prioHeaps[512]{};
+			D3D12_RESIDENCY_PRIORITY prioVals[512]{};
+			std::uint32_t            prioCount    = 0;
+			ID3D12Pageable*          dedHeaps[256]{};
+			std::uint32_t            dedCount     = 0;
+
+			__try {
+				const auto* renderCore = *g_renderCorePtr;
+				if (!renderCore) {
+					return;
+				}
+				auto* cmdQueueMgr   = *reinterpret_cast<void* const*>(renderCore + 0x28);
+				auto* devWrap       = *reinterpret_cast<std::uint8_t* const*>(renderCore + 0x30);
+				auto* deferredQueue = *reinterpret_cast<void* const*>(renderCore + 0xC0);
+				auto* rgPoolPtr     = *reinterpret_cast<std::uint8_t* const* const*>(renderCore + 0xE0);
+				auto* slMgrPtr      = *reinterpret_cast<std::uint8_t* const* const*>(renderCore + 0x180);
+				if (!cmdQueueMgr || !devWrap) {
+					return;
+				}
+
+				// Step 1: Synchronously wait for Graphics + Compute + Copy GPU queues to go 100% idle.
+				g_flushGpuQueues(cmdQueueMgr, 0x7u);
+
+				// Step 2: Drain all pending 3-frame DeferredReleaseQueue items (evicted textures + torn-down FG/upscaler buffers).
+				if (deferredQueue && g_deferredReleaseProcess) {
+					g_deferredReleaseProcess(deferredQueue);
+				}
+
+				// Step 3: InvalidateRenderGraphs + RenderGraphResourcePool::PurgeAll in synchronous immediate-destroy
+				// mode (DeferredReleaseQueueImpl+0x1C4 = 1) so 100% of cached/WDDM-demoted RenderGraph textures,
+				// buffers, RTVs, and DSVs release back to their BlockAllocators BEFORE the next frame renders.
+				if (rgPoolPtr && *rgPoolPtr && g_invalidateRenderGraphs && g_rgPoolPurgeAll) {
+					if (deferredQueue) {
+						deferredImpl = *reinterpret_cast<std::uint8_t**>(deferredQueue);
+						if (deferredImpl) {
+							prevImm             = deferredImpl[0x1C4];
+							deferredImpl[0x1C4] = 1;
+							immModified         = true;
+						}
+					}
+					g_invalidateRenderGraphs();
+					g_rgPoolPurgeAll(const_cast<std::uint8_t*>(*rgPoolPtr));
+					if (immModified && deferredImpl) {
+						deferredImpl[0x1C4] = prevImm;
+						immModified         = false;
+					}
+					a_out.rgPurged = true;
+				}
+
+				// Step 4: Zero-grace empty-slab destruction across ALL 4 GPU pool subsystems so empty
+				// 16/64/128 MB ID3D12Heap slabs are Release()d immediately instead of reused while demoted.
+				if (rgPoolPtr && *rgPoolPtr) {
+					const auto* rgPool  = *rgPoolPtr;
+					const auto* buckets = *reinterpret_cast<const std::uint8_t* const*>(rgPool + 0x10);
+					const auto  bCount  = *reinterpret_cast<const std::uint64_t*>(rgPool + 0x18);
+					if (buckets && bCount > 0 && bCount <= 512u) {
+						for (std::uint64_t i = 0; i < bCount; ++i) {
+							const auto* entry = buckets + i * 0x18u;
+							if (*reinterpret_cast<const std::uint32_t*>(entry + 0x10) == 0xFFFFFFFFu) {
+								continue;
+							}
+							const auto* wrapper = *reinterpret_cast<const std::uint8_t* const* const*>(entry + 0x08);
+							if (wrapper && *wrapper) {
+								auto* holder = reinterpret_cast<std::uint8_t* const*>(*wrapper);
+								if (holder && *holder) {
+									++a_out.rgAllocators;
+									DrainBlockAllocatorEmptySlabsSEH(*holder, devWrap);
+									CollectBlockAllocatorHeapsSEH(
+										*holder,
+										D3D12_RESIDENCY_PRIORITY_HIGH,
+										true,
+										prioHeaps,
+										prioVals,
+										prioCount,
+										512u,
+										dedHeaps,
+										dedCount,
+										256u);
+								}
+							}
+						}
+					}
+				}
+
+				if (slMgrPtr && *slMgrPtr && g_spinlockAcquire && g_wakeByAddressSingle) {
+					const auto* slMap = (*slMgrPtr) + 0x50;
+					slMapLock.Lock(const_cast<std::uint8_t*>(slMap + 0x38));
+					const auto* entries = *reinterpret_cast<const std::uint8_t* const*>(slMap + 0x18);
+					const auto  eCount  = *reinterpret_cast<const std::uint64_t*>(slMap + 0x20);
+					if (entries && eCount > 0 && eCount <= 256u) {
+						for (std::uint64_t i = 0; i < eCount; ++i) {
+							const auto* entry = entries + i * 0x20u;
+							if (*reinterpret_cast<const std::uint32_t*>(entry + 0x18) == 0xFFFFFFFFu) {
+								continue;
+							}
+							const auto* holder = *reinterpret_cast<std::uint8_t* const* const*>(entry + 0x10);
+							if (holder && *holder) {
+								++a_out.slAllocators;
+								DrainBlockAllocatorEmptySlabsSEH(*holder, devWrap);
+								CollectBlockAllocatorHeapsSEH(
+									*holder,
+									D3D12_RESIDENCY_PRIORITY_HIGH,
+									true,
+									prioHeaps,
+									prioVals,
+									prioCount,
+									512u,
+									dedHeaps,
+									dedCount,
+									256u);
+							}
+						}
+					}
+					slMapLock.Unlock();
+				}
+
+				auto* alloc438 = *reinterpret_cast<std::uint8_t* const*>(devWrap + 0x438);
+				if (alloc438) {
+					++a_out.gpuMgrAllocators;
+					DrainBlockAllocatorEmptySlabsSEH(alloc438, devWrap);
+					CollectBlockAllocatorHeapsSEH(
+						alloc438,
+						D3D12_RESIDENCY_PRIORITY_HIGH,
+						false,
+						prioHeaps,
+						prioVals,
+						prioCount,
+						512u,
+						dedHeaps,
+						dedCount,
+						256u);
+				}
+
+				const auto* gpuMgr = *reinterpret_cast<const std::uint8_t* const*>(devWrap + 0x430);
+				if (gpuMgr) {
+					for (std::size_t off = 0x38; off <= 0xA0; off += 8) {
+						auto* blk = *reinterpret_cast<std::uint8_t* const*>(gpuMgr + off);
+						if (blk) {
+							++a_out.gpuMgrAllocators;
+							DrainBlockAllocatorEmptySlabsSEH(blk, devWrap);
+							CollectBlockAllocatorHeapsSEH(
+								blk,
+								D3D12_RESIDENCY_PRIORITY_NORMAL,
+								false,
+								prioHeaps,
+								prioVals,
+								prioCount,
+								512u,
+								dedHeaps,
+								dedCount,
+								256u);
+						}
+					}
+				}
+
+				// Step 5: Elevate residency priority via ID3D12Device1::SetResidencyPriority AND run
+				// balanced 1:1 Evict -> MakeResident on Render-Thread-exclusive dedicated heaps while GPU is
+				// idle to force WDDM VidMm to migrate demoted LOCAL pages out of System RAM back to VRAM.
+				auto* rawDev = *reinterpret_cast<IUnknown* const*>(devWrap + 0x418);
+				if (rawDev && SUCCEEDED(rawDev->QueryInterface(__uuidof(ID3D12Device1), reinterpret_cast<void**>(&dev1))) && dev1) {
+					if (prioCount > 0) {
+						if (SUCCEEDED(dev1->SetResidencyPriority(prioCount, prioHeaps, prioVals))) {
+							a_out.prioRaisedHeaps = prioCount;
+						}
+					}
+					for (std::uint32_t i = 0; i < dedCount; ++i) {
+						ID3D12Pageable* p = dedHeaps[i];
+						const HRESULT hrEv = dev1->Evict(1, &p);
+						if (SUCCEEDED(hrEv)) {
+							const HRESULT hrMr = dev1->MakeResident(1, &p);
+							if (SUCCEEDED(hrMr)) {
+								++a_out.promotedDedHeaps;
+							} else {
+								a_out.makeResHr = hrMr;
+							}
+						} else {
+							a_out.evictHr = hrEv;
+						}
+					}
+				}
+
+				a_out.ok = true;
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				if (immModified && deferredImpl) {
+					deferredImpl[0x1C4] = prevImm;
+				}
+				slMapLock.Unlock();
+			}
+
+			for (std::uint32_t i = 0; i < dedCount; ++i) {
+				if (dedHeaps[i]) {
+					dedHeaps[i]->Release();
+				}
+			}
+			for (std::uint32_t i = 0; i < prioCount; ++i) {
+				if (prioHeaps[i]) {
+					prioHeaps[i]->Release();
+				}
+			}
+			if (dev1) {
+				dev1->Release();
+			}
+
+			ReadGpuPoolTelemetrySEH(a_out.after);
+		}
+
+		[[nodiscard]] bool IsRenderThreadPurgePending() noexcept
+		{
+			return g_rtPurgeReqSeq.load(std::memory_order_acquire) !=
+			       g_rtPurgeDoneSeq.load(std::memory_order_acquire);
+		}
+
+		void RequestRenderThreadDeepPurge(const char* a_label, std::uint64_t a_now) noexcept
+		{
+			g_rtPurgeLabel       = a_label;
+			g_purgeRtWaitStartMs = a_now;
+			g_rtPurgeReqSeq.fetch_add(1u, std::memory_order_release);
+		}
+
+		void Hook_EndOfFrameTrim(void* a_ctx)
+		{
+			if (g_origEndOfFrameTrim) {
+				g_origEndOfFrameTrim(a_ctx);
+			}
+
+			const auto reqSeq  = g_rtPurgeReqSeq.load(std::memory_order_acquire);
+			const auto doneSeq = g_rtPurgeDoneSeq.load(std::memory_order_relaxed);
+			if (reqSeq != doneSeq) {
+				const auto vramBefore = QueryDxgiVram();
+				g_rtPurgeInProgress.store(true, std::memory_order_release);
+				RtPurgeStats stats{};
+				ExecuteRenderThreadDeepPurgeSEH(stats);
+				g_rtPurgeInProgress.store(false, std::memory_order_release);
+				g_rtPurgeDoneSeq.store(reqSeq, std::memory_order_release);
+				const auto vramAfter = QueryDxgiVram();
+
+				REX::INFO(
+					"STQC: [RT-PURGE {}] ok={} rgPurged={} | Local {}->{} MB (Budget {} MB, {}%) | Shared {}->{} MB | d3d12ma {}/{} -> {}/{} MB | rgSlabs {}({}MB)->{}({}MB) slSlabs {}({}MB)->{}({}MB) gmSlabs {}({}MB)->{}({}MB) | prioUp={} promotedDed={} (ev=0x{:X} mr=0x{:X})",
+					g_rtPurgeLabel ? g_rtPurgeLabel : "Purge",
+					stats.ok,
+					stats.rgPurged,
+					vramBefore.localUsageMB,
+					vramAfter.localUsageMB,
+					vramAfter.localBudgetMB,
+					vramAfter.localPct,
+					vramBefore.nonLocalUsageMB,
+					vramAfter.nonLocalUsageMB,
+					stats.before.d3d12maBlockMB,
+					stats.before.d3d12maAllocMB,
+					stats.after.d3d12maBlockMB,
+					stats.after.d3d12maAllocMB,
+					stats.before.rgSlabs,
+					stats.before.rgMB,
+					stats.after.rgSlabs,
+					stats.after.rgMB,
+					stats.before.slSlabs,
+					stats.before.slMB,
+					stats.after.slSlabs,
+					stats.after.slMB,
+					stats.before.gpuMgrSlabs,
+					stats.before.gpuMgrMB,
+					stats.after.gpuMgrSlabs,
+					stats.after.gpuMgrMB,
+					stats.prioRaisedHeaps,
+					stats.promotedDedHeaps,
+					static_cast<std::uint32_t>(stats.evictHr),
+					static_cast<std::uint32_t>(stats.makeResHr));
+				return;
+			}
+
+			// Proactive WDDM residency protection: every 5s during gameplay, ensure any newly
+			// allocated RenderGraph & Streamline slabs carry D3D12_RESIDENCY_PRIORITY_HIGH so
+			// Windows VidMm never demotes hot per-frame render targets or upscaler buffers first.
+			if (!g_isLoadingMenuOpen.load(std::memory_order_acquire) &&
+			    !g_isMainMenuOpen.load(std::memory_order_acquire) &&
+			    g_maxSeenHandle.load(std::memory_order_relaxed) >= 128u) {
+				const auto now  = NowMs();
+				const auto last = g_lastProactivePrioBoostMs.load(std::memory_order_relaxed);
+				if (last == 0 || (now - last) >= 5000ULL) {
+					g_lastProactivePrioBoostMs.store(now, std::memory_order_relaxed);
+					BoostHotSlabsResidencySEH();
+				}
+			}
+		}
+
+		// Lock-free atomic self-heal for Starfield.exe's unsigned underflow / corruption bug in
+		// g_pendingEvictionBytes (0x145FC2D20), which CheckBudget::Tick (0x142A47D25) compares using
+		// UNSIGNED `jbe` — if it ever underflows (<0) or wraps huge (>4 GB), budgetState==3 skips
+		// DegradeTextures permanently until restart.
+		void HealCorruptPendingEvictFast(std::uint64_t a_now) noexcept
+		{
+			if (!g_pendingEvictPtr) {
+				return;
+			}
+			const auto raw = _InterlockedCompareExchange64(g_pendingEvictPtr, 0, 0);
+			constexpr std::int64_t kMaxSanePendingBytes = 4LL * 1024LL * 1024LL * 1024LL;  // 4 GB
+			if (raw < 0 || raw > kMaxSanePendingBytes) {
+				if (_InterlockedCompareExchange64(g_pendingEvictPtr, 0, raw) == raw) {
+					const auto count = g_pendingEvictHeals.fetch_add(1, std::memory_order_relaxed) + 1;
+					const auto prev  = g_lastPendingHealLogMs.load(std::memory_order_relaxed);
+					if (prev == 0 || (a_now - prev) >= 3000ULL) {
+						g_lastPendingHealLogMs.store(a_now, std::memory_order_relaxed);
+						REX::WARN(
+							"STQC: [EvictionGuard] Healed corrupt engine pendingEvictBytes (raw=0x{:016X}, {} MB -> 0 MB | heals={}) — prevented permanent budgetState=3 VRAM eviction lockup.",
+							static_cast<std::uint64_t>(raw),
+							raw / (1024LL * 1024LL),
+							count);
+					}
+				}
+			}
+		}
+
+		[[nodiscard]] RE::Setting* FindEngineSettingHook(std::string_view a_key) noexcept
+		{
+			if (auto* ini = RE::INISettingCollection::GetSingleton()) {
+				if (auto* s = ini->GetSetting(a_key)) {
+					return s;
+				}
+			}
+			if (auto* pref = RE::INIPrefSettingCollection::GetSingleton()) {
+				if (auto* s = pref->GetSetting(a_key)) {
+					return s;
+				}
+			}
+			return nullptr;
+		}
+
+		template <class T>
+		[[nodiscard]] T ReadEngineSettingHook(std::string_view a_key, T a_default) noexcept
+		{
+			if (auto* s = FindEngineSettingHook(a_key)) {
+				if (s->Is<T>()) {
+					return s->GetValue(a_default);
+				}
+			}
+			return a_default;
+		}
+
+		template <class T>
+		bool WriteEngineSettingHook(std::string_view a_key, T a_value) noexcept
+		{
+			if (auto* s = FindEngineSettingHook(a_key)) {
+				if (s->Is<T>()) {
+					return s->SetValue(a_value);
+				}
+			}
+			return false;
+		}
+
+		// v3.1.1: Writes a Display INI setting AND invokes Starfield's real OnDisplaySettingChanged
+		// callback (0x14083CF60) atomically on Starfield's Main Thread via SFSE::TaskInterface.
+		// Required because Starfield's per-frame loop never re-reads uiFrameGenerationTech:Display
+		// directly — only 0x14083CF60 updates view->frameGenTech, triggers Streamline DLSS-G swapchain
+		// teardown/recreate (0x142A2ED80), resets upscaler history (0x142988070), and invalidates RenderGraphs.
+		template <class T>
+		bool WriteDisplaySettingAndNotify(std::string_view a_key, T a_value) noexcept
+		{
+			auto* s = FindEngineSettingHook(a_key);
+			if (!s || !s->Is<T>()) {
+				return false;
+			}
+			const auto fn = g_onDisplaySettingChanged;
+			if (fn) {
+				if (const auto* tasks = SFSE::GetTaskInterface()) {
+					g_purgePendingMainTasks.fetch_add(1, std::memory_order_acq_rel);
+					tasks->AddTask([s, a_value, fn]() {
+						s->SetValue(a_value);
+						fn(s);
+						g_purgePendingMainTasks.fetch_sub(1, std::memory_order_acq_rel);
+					});
+					return true;
+				}
+			}
+			return s->SetValue(a_value);
+		}
+
+		void RestoreWatchdogIgnoreBudgetIfNeeded() noexcept
+		{
+			if (g_watchdogSuspendedIgnoreBudget.exchange(false, std::memory_order_acq_rel)) {
+				WriteEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, true);
+			}
+		}
+
+		// -------------------------------------------------------------------------
+		// v3.0.0NV Adjustment 1: Passive DLSS / NVIDIA Override Runtime Detector
+		// Dynamically resolves version.dll (zero static IAT) and inspects loaded
+		// modules for nvngx_dlss.dll, ProgramData\NVIDIA\NGX\models\dlss\*.bin,
+		// and sl.dlss.dll / sl.interposer.dll.
+		// -------------------------------------------------------------------------
+		bool ReadModuleFileVersionDynamic(
+			const wchar_t* a_path,
+			std::uint32_t& a_outMajor,
+			std::uint32_t& a_outMinor,
+			std::uint32_t& a_outPatch) noexcept
+		{
+			a_outMajor = 0;
+			a_outMinor = 0;
+			a_outPatch = 0;
+			if (!a_path || a_path[0] == L'\0') {
+				return false;
+			}
+
+			using GetVerSizeFn = DWORD(WINAPI*)(LPCWSTR, LPDWORD);
+			using GetVerInfoFn = BOOL(WINAPI*)(LPCWSTR, DWORD, DWORD, LPVOID);
+			using VerQueryFn   = BOOL(WINAPI*)(LPCVOID, LPCWSTR, LPVOID*, PUINT);
+
+			static std::once_flag s_verOnce;
+			static GetVerSizeFn   s_getVerSize = nullptr;
+			static GetVerInfoFn   s_getVerInfo = nullptr;
+			static VerQueryFn     s_verQuery   = nullptr;
+
+			std::call_once(s_verOnce, []() {
+				HMODULE verMod = GetModuleHandleW(L"version.dll");
+				if (!verMod) {
+					verMod = LoadLibraryW(L"version.dll");
+				}
+				if (verMod) {
+					s_getVerSize = reinterpret_cast<GetVerSizeFn>(GetProcAddress(verMod, "GetFileVersionInfoSizeW"));
+					s_getVerInfo = reinterpret_cast<GetVerInfoFn>(GetProcAddress(verMod, "GetFileVersionInfoW"));
+					s_verQuery   = reinterpret_cast<VerQueryFn>(GetProcAddress(verMod, "VerQueryValueW"));
+				}
+			});
+
+			if (!s_getVerSize || !s_getVerInfo || !s_verQuery) {
+				return false;
+			}
+
+			DWORD handle = 0;
+			const DWORD infoSize = s_getVerSize(a_path, &handle);
+			if (infoSize == 0 || infoSize > 262144u) {
+				return false;
+			}
+
+			std::vector<std::uint8_t> buf(infoSize);
+			if (!s_getVerInfo(a_path, 0, infoSize, buf.data())) {
+				return false;
+			}
+
+			LPVOID fixedPtr = nullptr;
+			UINT   fixedLen = 0;
+			if (!s_verQuery(buf.data(), L"\\", &fixedPtr, &fixedLen) || !fixedPtr || fixedLen < sizeof(VS_FIXEDFILEINFO)) {
+				return false;
+			}
+
+			const auto* ffi = reinterpret_cast<const VS_FIXEDFILEINFO*>(fixedPtr);
+			if (ffi->dwSignature != 0xFEEF04BDu) {
+				return false;
+			}
+
+			a_outMajor = HIWORD(ffi->dwFileVersionMS);
+			a_outMinor = LOWORD(ffi->dwFileVersionMS);
+			a_outPatch = HIWORD(ffi->dwFileVersionLS);
+			return true;
+		}
+
+		[[nodiscard]] std::wstring ToLowerWide(const wchar_t* a_ws)
+		{
+			std::wstring out;
+			if (!a_ws) {
+				return out;
+			}
+			for (const wchar_t* p = a_ws; *p != L'\0'; ++p) {
+				wchar_t c = *p;
+				if (c >= L'A' && c <= L'Z') {
+					c = static_cast<wchar_t>(c + (L'a' - L'A'));
+				}
+				out.push_back(c);
+			}
+			return out;
+		}
+
+		DlssRuntimeInfo RefreshDlssRuntimeInfoImpl(bool a_logDetails) noexcept
+		{
+			DlssRuntimeInfo info{};
+			info.upscalingTech      = ReadEngineSettingHook<std::uint32_t>("uiUpscalingTechnique:Display"sv, 0u);
+			info.frameGenTech       = ReadEngineSettingHook<std::uint32_t>("uiFrameGenerationTech:Display"sv, 0u);
+			info.dlssActive         = (info.upscalingTech == 4u);
+			info.dlssFrameGenActive = (info.frameGenTech == 1u);
+			info.fsr3FrameGenActive = (info.frameGenTech == 2u);
+			info.anyFrameGenActive  = (info.frameGenTech == 1u || info.frameGenTech == 2u);
+
+			// Passive OptiScaler detection (handles renamed proxy DLLs like dxgi.dll/winmm.dll/nvngx.dll)
+			{
+				wchar_t exeBuf[MAX_PATH]{};
+				const DWORD exeLen = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
+				if (exeLen > 0 && exeLen < MAX_PATH) {
+					std::error_code ec;
+					const auto      gameDir = std::filesystem::path(exeBuf).parent_path();
+					if (std::filesystem::exists(gameDir / L"OptiScaler.ini", ec) ||
+					    std::filesystem::exists(gameDir / L"OptiScaler.dll", ec)) {
+						info.optiScalerDetected = true;
+					}
+				}
+			}
+
+			std::string dlssSourcePath;
+			bool        haveOverrideVersion = false;
+			bool        haveSlDlssVersion   = false;
+			bool        haveDlssgOverride   = false;
+
+			const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+			if (snap != INVALID_HANDLE_VALUE) {
+				MODULEENTRY32W me{};
+				me.dwSize = sizeof(me);
+				if (Module32FirstW(snap, &me)) {
+					do {
+						const auto modName = ToLowerWide(me.szModule);
+						const auto exePath = ToLowerWide(me.szExePath);
+
+						// 1. Streamline version (prefer sl.dlss.dll, fallback sl.interposer.dll)
+						if (modName == L"sl.dlss.dll" || (!haveSlDlssVersion && modName == L"sl.interposer.dll")) {
+							std::uint32_t maj = 0, min = 0, pat = 0;
+							if (ReadModuleFileVersionDynamic(me.szExePath, maj, min, pat)) {
+								info.slMajor = maj;
+								info.slMinor = min;
+								info.slPatch = pat;
+								if (modName == L"sl.dlss.dll") {
+									haveSlDlssVersion = true;
+								}
+							}
+						}
+
+						// 2. DLSS Super Resolution runtime binary:
+						//    - Standard/swapped nvngx_dlss.dll
+						//    - NVIDIA App / Driver OTA override in ProgramData\NVIDIA\NGX\models\dlss\...\*.bin
+						//    Explicitly exclude dlssd (Ray Reconstruction) and dlssg (Frame Generation).
+						const bool isNotRrOrFg =
+							(modName.find(L"dlssg") == std::wstring::npos) &&
+							(modName.find(L"dlssd") == std::wstring::npos) &&
+							(exePath.find(L"\\dlssg\\") == std::wstring::npos) &&
+							(exePath.find(L"\\dlssd\\") == std::wstring::npos);
+						const bool isNgxOverridePath =
+							isNotRrOrFg &&
+							((exePath.find(L"\\nvidia\\ngx\\models\\dlss\\") != std::wstring::npos) ||
+							 (exePath.find(L"\\programdata\\nvidia\\ngx\\") != std::wstring::npos &&
+							  exePath.find(L"dlss") != std::wstring::npos));
+						const bool isLocalDlssDll = (modName == L"nvngx_dlss.dll");
+
+						if (isNgxOverridePath || isLocalDlssDll) {
+							info.dlssModuleLoaded = true;
+							std::uint32_t maj = 0, min = 0, pat = 0;
+							const bool    gotVer = ReadModuleFileVersionDynamic(me.szExePath, maj, min, pat);
+
+							if (isNgxOverridePath) {
+								info.driverOverrideActive = true;
+								if (gotVer && (!haveOverrideVersion || maj >= info.dlssMajor)) {
+									info.dlssMajor      = maj;
+									info.dlssMinor      = min;
+									info.dlssPatch      = pat;
+									haveOverrideVersion = true;
+									dlssSourcePath      = WideToAscii(me.szExePath);
+								} else if (dlssSourcePath.empty()) {
+									dlssSourcePath = WideToAscii(me.szExePath);
+								}
+							} else if (!haveOverrideVersion) {
+								if (gotVer) {
+									info.dlssMajor = maj;
+									info.dlssMinor = min;
+									info.dlssPatch = pat;
+								}
+								dlssSourcePath = WideToAscii(me.szExePath);
+							}
+						}
+						// 3. DLSS Frame Generation runtime binary (nvngx_dlssg.dll / NGX models\dlssg\ override)
+						const bool isDlssgNgxOverride =
+							(exePath.find(L"\\nvidia\\ngx\\models\\dlssg\\") != std::wstring::npos);
+						const bool isLocalDlssgDll = (modName == L"nvngx_dlssg.dll");
+						if (isDlssgNgxOverride || isLocalDlssgDll) {
+							std::uint32_t maj = 0, min = 0, pat = 0;
+							const bool    gotVer = ReadModuleFileVersionDynamic(me.szExePath, maj, min, pat);
+							if (isDlssgNgxOverride) {
+								info.dlssgDriverOverrideActive = true;
+								if (gotVer && (!haveDlssgOverride || maj >= info.dlssgMajor)) {
+									info.dlssgMajor   = maj;
+									info.dlssgMinor   = min;
+									info.dlssgPatch   = pat;
+									haveDlssgOverride = true;
+								}
+							} else if (!haveDlssgOverride && gotVer) {
+								info.dlssgMajor = maj;
+								info.dlssgMinor = min;
+								info.dlssgPatch = pat;
+							}
+						}
+						// 4. Intel XeSS runtime binary (libxess.dll)
+						if (modName == L"libxess.dll") {
+							info.xessModuleLoaded = true;
+							std::uint32_t maj = 0, min = 0, pat = 0;
+							if (ReadModuleFileVersionDynamic(me.szExePath, maj, min, pat)) {
+								info.xessMajor = maj;
+								info.xessMinor = min;
+								info.xessPatch = pat;
+							}
+						}
+						// 5. OptiScaler module check (in case loaded from a non-root plugin path)
+						if (modName.find(L"optiscaler") != std::wstring::npos) {
+							info.optiScalerDetected = true;
+						}
+					} while (Module32NextW(snap, &me));
+				}
+				CloseHandle(snap);
+			}
+
+			info.isDlss4Transformer = (info.dlssMajor >= 310u);
+			info.isLegacyStreamline = (info.slMajor > 0u) && (info.slMajor < 2u || (info.slMajor == 2u && info.slMinor <= 2u));
+
+			bool stateChanged = false;
+			{
+				std::scoped_lock lock{ g_dlssInfoMutex };
+				stateChanged =
+					(g_cachedDlssInfo.upscalingTech != info.upscalingTech) ||
+					(g_cachedDlssInfo.frameGenTech != info.frameGenTech) ||
+					(g_cachedDlssInfo.dlssModuleLoaded != info.dlssModuleLoaded) ||
+					(g_cachedDlssInfo.driverOverrideActive != info.driverOverrideActive) ||
+					(g_cachedDlssInfo.optiScalerDetected != info.optiScalerDetected) ||
+					(g_cachedDlssInfo.xessModuleLoaded != info.xessModuleLoaded) ||
+					(g_cachedDlssInfo.dlssMajor != info.dlssMajor) ||
+					(g_cachedDlssInfo.dlssMinor != info.dlssMinor) ||
+					(g_cachedDlssInfo.dlssgMajor != info.dlssgMajor) ||
+					(g_cachedDlssInfo.slMajor != info.slMajor) ||
+					(g_cachedDlssInfo.slMinor != info.slMinor) ||
+					(g_cachedDlssInfo.xessMajor != info.xessMajor) ||
+					(g_cachedDlssInfo.xessMinor != info.xessMinor);
+				g_cachedDlssInfo = info;
+			}
+			g_dlssFgActiveCached.store(info.anyFrameGenActive, std::memory_order_release);
+			g_lastDlssRefreshMs.store(NowMs(), std::memory_order_relaxed);
+
+			if (a_logDetails || stateChanged || !g_dlssInitialLogEmitted.exchange(true, std::memory_order_acq_rel)) {
+				const char* sourceTag =
+					info.driverOverrideActive ? "NVIDIA DRIVER OVERRIDE" :
+					info.isDlss4Transformer   ? "DLSS4 SWAPPED DLL" :
+					info.dlssModuleLoaded     ? "LOCAL DLL" : "NOT LOADED YET";
+				const char* mismatchTag =
+					(info.dlssActive && (info.driverOverrideActive || info.isDlss4Transformer) && info.isLegacyStreamline)
+						? " [LEGACY SL2.2 + DLSS4/OVERRIDE MISMATCH]"
+						: "";
+				const char* optiTag = info.optiScalerDetected ? " | optiscaler=true" : "";
+				const char* fgName  =
+					info.dlssFrameGenActive ? "DLSS-G" :
+					info.fsr3FrameGenActive ? "FSR3-FG" : "Off";
+				const std::string dlssgTag =
+					(info.dlssgMajor > 0u)
+						? std::format(" | nvngx_dlssg={}.{}.{} ({})",
+							  info.dlssgMajor,
+							  info.dlssgMinor,
+							  info.dlssgPatch,
+							  info.dlssgDriverOverrideActive ? "NVIDIA DRIVER OVERRIDE" : "LOCAL DLL")
+						: std::string{};
+				const std::string xessTag =
+					(info.xessModuleLoaded && (info.upscalingTech == 32u || info.xessMajor > 0u))
+						? std::format(" | libxess={}.{}.{}{}",
+							  info.xessMajor,
+							  info.xessMinor,
+							  info.xessPatch,
+							  (info.upscalingTech == 32u && info.xessMajor == 1u && info.xessMinor <= 2u)
+							      ? " [LEGACY XeSS 1.2]"
+							      : "")
+						: std::string{};
+				REX::INFO(
+					"STQC v{}: [Upscaler] tech={}[{}] (dlss={}, fg={}[{}]){} | nvngx_dlss={}.{}.{} ({}){}{} | streamline={}.{}.{}{}{}",
+					Version::DISPLAY,
+					info.upscalingTech,
+					info.UpscalerName(),
+					info.dlssActive,
+					info.anyFrameGenActive,
+					fgName,
+					optiTag,
+					info.dlssMajor,
+					info.dlssMinor,
+					info.dlssPatch,
+					sourceTag,
+					dlssgTag,
+					xessTag,
+					info.slMajor,
+					info.slMinor,
+					info.slPatch,
+					mismatchTag,
+					dlssSourcePath.empty() ? "" : (" | path=" + dlssSourcePath));
+			}
+
+			return info;
+		}
+
+		// Re-checks lazily loaded DLSS/NGX override modules during gameplay and enforces
+		// Auto KeepUpscalerInMenus (Adjustment #2) as soon as DLSS 4 / Driver Override loads.
+		void PollDlssAutoGuard(std::uint64_t a_now) noexcept
+		{
+			if (g_isLoadingMenuOpen.load(std::memory_order_acquire) ||
+			    g_purgeBoost.load(std::memory_order_relaxed) > 0) {
+				return;
+			}
+
+			const auto last = g_lastDlssRefreshMs.load(std::memory_order_relaxed);
+			if (last != 0 && (a_now - last) < 5000ULL) {
+				return;
+			}
+
+			const std::uint32_t liveUpscaler = ReadEngineSettingHook<std::uint32_t>("uiUpscalingTechnique:Display"sv, 0u);
+			const std::uint32_t liveFg       = ReadEngineSettingHook<std::uint32_t>("uiFrameGenerationTech:Display"sv, 0u);
+			DlssRuntimeInfo     cached{};
+			{
+				std::scoped_lock lock{ g_dlssInfoMutex };
+				cached = g_cachedDlssInfo;
+			}
+
+			const bool needRescan =
+				(liveUpscaler != cached.upscalingTech) ||
+				(liveFg != cached.frameGenTech) ||
+				(liveUpscaler == 4u && !cached.dlssModuleLoaded) ||
+				(liveUpscaler == 4u && !cached.driverOverrideActive && !cached.isDlss4Transformer && cached.dlssMajor <= 3u);
+
+			if (!needRescan) {
+				g_lastDlssRefreshMs.store(a_now, std::memory_order_relaxed);
+				return;
+			}
+
+			const auto updated = RefreshDlssRuntimeInfoImpl(false);
+			if (g_keepUpscalerMode.load(std::memory_order_relaxed) == 2) {
+				const bool shouldForce = updated.NeedsOverrideProtection();
+				const bool wasForced   = g_stqcForcedKeepUpscaler.load(std::memory_order_acquire);
+				if (shouldForce && !wasForced) {
+					if (WriteEngineSettingHook<bool>("bTempMenusCanDisableUpscalers:Display"sv, false)) {
+						g_stqcForcedKeepUpscaler.store(true, std::memory_order_release);
+						REX::INFO(
+							"STQC v{}: [Upscaler Auto-Guard] Active temporal upscaler/FG detected ({}, tech={}, fg={}) -> enforced bTempMenusCanDisableUpscalers=0 to prevent post-menu context churn & VRAM leaks.",
+							Version::DISPLAY,
+							updated.UpscalerName(),
+							updated.upscalingTech,
+							updated.frameGenTech);
+					}
+				} else if (!shouldForce && wasForced) {
+					if (WriteEngineSettingHook<bool>("bTempMenusCanDisableUpscalers:Display"sv, true)) {
+						g_stqcForcedKeepUpscaler.store(false, std::memory_order_release);
+						REX::INFO(
+							"STQC v{}: [Upscaler Auto-Guard] No temporal upscaler/FG active ({}, tech={}, fg={}) -> restored vanilla bTempMenusCanDisableUpscalers=1.",
+							Version::DISPLAY,
+							updated.UpscalerName(),
+							updated.upscalingTech,
+							updated.frameGenTech);
+					}
+				}
+			}
+		}
+
+		void UpdateWarmOffscreenCache(
+			std::uint64_t a_now,
+			std::uint64_t a_usageMB,
+			std::uint64_t a_budgetMB,
+			std::uint64_t a_pct,
+			std::uint8_t  a_engState,
+			std::int32_t  a_panicBoost,
+			bool          a_purgeActive) noexcept
+		{
+			constexpr std::uint64_t kWarmCacheMinBudgetMB = 13000ULL;  // 16 GB+ GPUs only
+			const bool              requested             = g_warmOffscreenRequested.load(std::memory_order_relaxed);
+			const bool              inLoading             = g_isLoadingMenuOpen.load(std::memory_order_acquire);
+			const std::int32_t      curWarm               = g_offscreenMaxDeg.load(std::memory_order_relaxed);
+
+			std::int32_t nextWarm = curWarm;
+
+			if (!requested ||
+			    a_budgetMB < kWarmCacheMinBudgetMB ||
+			    inLoading ||
+			    a_purgeActive ||
+			    a_panicBoost > 0 ||
+			    a_engState == 3 ||
+			    a_pct >= 90ULL) {
+				nextWarm = kOffscreenWarmOff;
+			} else if (a_pct >= 84ULL || a_engState == 2) {
+				if (curWarm < 2) {
+					nextWarm = 2;  // Gently step down Full Warm (Mip 1) -> Med Warm (Mip 2)
+				} else if (curWarm == kOffscreenWarmOff && a_pct <= 80ULL && (a_now - g_warmCacheLastStepMs) >= 3000ULL) {
+					nextWarm = 2;
+				}
+			} else {
+				// engState == 1 (under budget) and pct < 84%
+				const bool heldEnough = (g_warmCacheLastStepMs == 0) || ((a_now - g_warmCacheLastStepMs) >= 3000ULL);
+				if (a_pct <= 76ULL && heldEnough) {
+					nextWarm = 1;  // Full Warm: keep off-screen textures at Mip 1 (half-res)
+				} else if (curWarm == kOffscreenWarmOff && a_pct <= 80ULL && heldEnough) {
+					nextWarm = 2;  // Med Warm: keep off-screen textures at Mip 2
+				}
+			}
+
+			if (nextWarm != curWarm) {
+				g_offscreenMaxDeg.store(nextWarm, std::memory_order_relaxed);
+				g_warmCacheLastStepMs = a_now;
+				if (g_vramWatchdogDebugLog.load(std::memory_order_relaxed)) {
+					const char* modeStr =
+						(nextWarm == 1) ? "Mip 1 (Full Warm)" :
+						(nextWarm == 2) ? "Mip 2 (Med Warm)" : "Off (Vanilla Mip 3)";
+					REX::DEBUG(
+						"STQC: High-VRAM WarmOffscreenCache -> {} (Local {}/{} MB, {}% | engState={}).",
+						modeStr,
+						a_usageMB,
+						a_budgetMB,
+						a_pct,
+						static_cast<int>(a_engState));
+				}
+			}
+		}
+
+		void PollVramWatchdog() noexcept
+		{
+			if (!g_dxgiReady.load(std::memory_order_acquire)) {
+				return;
+			}
+
+			const auto now  = NowMs();
+			const auto last = g_lastVramPollMs.load(std::memory_order_relaxed);
+			if (now - last < kVramPollIntervalMs) {
+				return;
+			}
+
+			std::unique_lock lock{ g_vramMutex, std::try_to_lock };
+			if (!lock.owns_lock()) {
+				return;
+			}
+			if (now - g_lastVramPollMs.load(std::memory_order_relaxed) < kVramPollIntervalMs) {
+				return;
+			}
+			g_lastVramPollMs.store(now, std::memory_order_relaxed);
+
+			// Detect leaked/frozen positive pendingEvictBytes (>=32 MB unchanged for >=3000 ms while
+			// engine is in budgetState==3 OverBudget). D3D12's 3-frame release queue drains within a
+			// few frames; a frozen counter permanently blocks CheckBudget::Tick from degrading textures.
+			HealCorruptPendingEvictFast(now);
+			if (g_pendingEvictPtr) {
+				const auto eng = ReadEngineBudgetSnapshot();
+				constexpr std::int64_t kStuckThresholdBytes = 32LL * 1024LL * 1024LL;
+				if (eng.valid && eng.budgetState == 3 && eng.pendingEvictBytes >= kStuckThresholdBytes) {
+					if (eng.pendingEvictBytes != g_lastPendingEvictObserved) {
+						g_lastPendingEvictObserved = eng.pendingEvictBytes;
+						g_pendingEvictStuckSinceMs = now;
+					} else if (g_pendingEvictStuckSinceMs != 0 && (now - g_pendingEvictStuckSinceMs) >= 3000ULL) {
+						if (_InterlockedCompareExchange64(g_pendingEvictPtr, 0, eng.pendingEvictBytes) == eng.pendingEvictBytes) {
+							const auto count = g_pendingEvictHeals.fetch_add(1, std::memory_order_relaxed) + 1;
+							g_lastPendingEvictObserved = 0;
+							g_pendingEvictStuckSinceMs = 0;
+							REX::WARN(
+								"STQC: [EvictionGuard] Reset stuck engine pendingEvictBytes ({} MB unchanged for >=3s while OverBudget state=3, usage={} MB > effBudget={} MB | heals={}) — texture eviction unfrozen.",
+								eng.pendingEvictBytes / (1024LL * 1024LL),
+								eng.usageMB,
+								eng.effectiveBudgetMB,
+								count);
+						}
+					}
+				} else {
+					g_lastPendingEvictObserved = eng.pendingEvictBytes;
+					g_pendingEvictStuckSinceMs = (eng.pendingEvictBytes >= kStuckThresholdBytes) ? now : 0;
+				}
+			}
+
+			// Periodic v2.0 SmartCap telemetry every 30s when debug logging is active
+			if (g_vramWatchdogDebugLog.load(std::memory_order_relaxed) &&
+			    g_smartCapHooksInstalled.load(std::memory_order_relaxed)) {
+				const auto lastStats = g_lastStatsLogMs.load(std::memory_order_relaxed);
+				if (lastStats == 0 || (now - lastStats) >= 30000ULL) {
+					if (g_maxSeenHandle.load(std::memory_order_relaxed) > 0) {
+						g_lastStatsLogMs.store(now, std::memory_order_relaxed);
+						EngineHooks::LogSmartCapStats("Periodic"sv);
+					}
+				}
+			}
+
+			const auto vram = QueryDxgiVram();
+			if (!vram.valid) {
+				return;
+			}
+
+			const std::uint64_t budgetMB = vram.localBudgetMB;
+			const std::uint64_t usageMB  = vram.localUsageMB;
+			const std::uint64_t pct      = vram.localPct;
+			const std::uint64_t sharedMB = vram.nonLocalUsageMB;
+
+			// Proportional DXGI margins: preserve proven 8 GB floors (256 / 450 / 768 MB) while
+			// scaling cleanly on 16-20 GB GPUs (~460 / 920 / 1480 MB on 16 GB) so 4K menu spikes
+			// never oscillate in a 95-99% panic loop.
+			const std::uint64_t panicMarginMB          = std::max<std::uint64_t>(256ULL, budgetMB / 32ULL);
+			const std::uint64_t safeRecoveryMarginMB   = std::max<std::uint64_t>(384ULL, budgetMB / 16ULL);
+			const std::uint64_t plentyRecoveryMarginMB = std::max<std::uint64_t>(768ULL, budgetMB / 10ULL);
+
+			// Trigger relief when LOCAL is within panicMarginMB of DXGI budget OR when WDDM spills
+			// >=1024 MB into NON_LOCAL (Shared System RAM) while LOCAL is >=75% of budget.
+			const bool overCliff =
+				(usageMB + panicMarginMB >= budgetMB) ||
+				(sharedMB >= 1024ULL && pct >= 75ULL);
+
+			const auto engSnap  = ReadEngineBudgetSnapshot();
+			const auto engState = engSnap.valid ? engSnap.budgetState : static_cast<std::uint8_t>(1);
+			PollDlssAutoGuard(now);
+
+			if (!g_vramWatchdogEnabled.load(std::memory_order_relaxed)) {
+				g_panicBoost.store(0, std::memory_order_relaxed);
+				RestoreWatchdogIgnoreBudgetIfNeeded();
+				g_overCliffPolls     = 0;
+				g_underRecoveryPolls = 0;
+				g_vramHighPressure.store(pct >= 90ULL, std::memory_order_release);
+				const bool          in3DPreview   = g_is3DPreviewMenuOpen.load(std::memory_order_acquire);
+				const std::uint64_t yieldEnterPct = in3DPreview ? 85ULL : 93ULL;
+				const bool          nowYielding   = (pct >= yieldEnterPct);
+				g_menuDecayYielding.store(nowYielding, std::memory_order_release);
+				const bool purgeActive = g_purgeBoost.load(std::memory_order_relaxed) > 0;
+				g_surgicalDecayEnabled = (g_menuLagFixEnabled.load(std::memory_order_relaxed) && !nowYielding && !purgeActive) ? 1 : 0;
+				UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, 0, purgeActive);
+				return;
+			}
+
+			const auto boost = g_panicBoost.load(std::memory_order_relaxed);
+
+			if (overCliff) {
+				++g_overCliffPolls;
+				g_underRecoveryPolls = 0;
+
+				if (boost == 0 && g_overCliffPolls >= 2) {
+					g_panicBoost.store(2, std::memory_order_relaxed);
+					g_lastStepMs = now;
+					bool suspendedIgnore = false;
+					if (ReadEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, false)) {
+						if (WriteEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, false)) {
+							g_watchdogSuspendedIgnoreBudget.store(true, std::memory_order_release);
+							suspendedIgnore = true;
+						}
+					}
+					REX::WARN(
+						"STQC: VRAM Watchdog PANIC Stage 1 (Local {}/{} MB, {}% | Shared {} MB) — adding +2 emergency mip relief{} to prevent 1 FPS WDDM paging.",
+						usageMB,
+						budgetMB,
+						pct,
+						sharedMB,
+						suspendedIgnore ? " + temporarily suspending bIgnoreGPUBudget" : "");
+				} else if (boost == 2 && (now - g_lastStepMs) >= 2500ULL) {
+					g_panicBoost.store(3, std::memory_order_relaxed);
+					g_lastStepMs = now;
+					if (ReadEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, false)) {
+						if (WriteEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, false)) {
+							g_watchdogSuspendedIgnoreBudget.store(true, std::memory_order_release);
+						}
+					}
+					REX::WARN(
+						"STQC: VRAM Watchdog PANIC Stage 2 (Local {}/{} MB, {}% | Shared {} MB) — escalating emergency mip relief to +3.",
+						usageMB,
+						budgetMB,
+						pct,
+						sharedMB);
+				}
+			} else {
+				g_overCliffPolls = 0;
+
+				if (boost > 0) {
+					const auto holdMs     = static_cast<std::uint64_t>(g_vramWatchdogHoldMs.load(std::memory_order_relaxed));
+					const bool heldEnough = (now - g_lastStepMs) >= holdMs;
+					const bool plentyFree = (usageMB + plentyRecoveryMarginMB <= budgetMB);
+					const bool safeFree   = (usageMB + safeRecoveryMarginMB <= budgetMB);
+
+					if (heldEnough && plentyFree) {
+						g_panicBoost.store(0, std::memory_order_relaxed);
+						RestoreWatchdogIgnoreBudgetIfNeeded();
+						g_underRecoveryPolls = 0;
+						g_lastStepMs         = now;
+						REX::INFO(
+							"STQC: VRAM Watchdog recovered (Local {}/{} MB, {}% | Shared {} MB) — emergency mip relief cleared.",
+							usageMB,
+							budgetMB,
+							pct,
+							sharedMB);
+					} else if (heldEnough && safeFree) {
+						++g_underRecoveryPolls;
+						if (g_underRecoveryPolls >= 2) {
+							const std::int32_t nextBoost = (boost > 2) ? 2 : 0;
+							g_panicBoost.store(nextBoost, std::memory_order_relaxed);
+							if (nextBoost == 0) {
+								RestoreWatchdogIgnoreBudgetIfNeeded();
+							}
+							g_underRecoveryPolls = 0;
+							g_lastStepMs         = now;
+							REX::INFO(
+								"STQC: VRAM Watchdog stepping down (Local {}/{} MB, {}% | Shared {} MB) — emergency relief now +{}.",
+								usageMB,
+								budgetMB,
+								pct,
+								sharedMB,
+								nextBoost);
+						}
+					} else {
+						g_underRecoveryPolls = 0;
+					}
+				}
+			}
+
+			const auto currentBoost = g_panicBoost.load(std::memory_order_relaxed);
+			const bool highPressure = (pct >= 90ULL) || (currentBoost > 0);
+			g_vramHighPressure.store(highPressure, std::memory_order_release);
+
+			// v3.0.5NV: Yield surgical MenuDecayFix earlier (85% enter / 78% for >=2 polls resume)
+			// while heavy 3D-preview menus (Inventory/Data/Container/Barter/ShipBuilder/Chargen) are
+			// open so 3D previews never oscillate lock/unlock every 250 ms while scrolling items;
+			// keep 93%/90% for lightweight Pause/Map menus so world textures stay sharp when pausing.
+			const bool          in3DPreview    = g_is3DPreviewMenuOpen.load(std::memory_order_acquire);
+			const std::uint64_t yieldEnterPct  = in3DPreview ? 85ULL : 93ULL;
+			const std::uint64_t yieldResumePct = in3DPreview ? 78ULL : 90ULL;
+			const bool          wasYielding    = g_menuDecayYielding.load(std::memory_order_relaxed);
+			bool                nowYielding    = wasYielding;
+			if (!wasYielding) {
+				g_menuDecayResumePolls = 0;
+				nowYielding            = (pct >= yieldEnterPct || currentBoost > 0);
+			} else {
+				if (currentBoost > 0 || pct >= yieldResumePct) {
+					g_menuDecayResumePolls = 0;
+					nowYielding            = true;
+				} else {
+					++g_menuDecayResumePolls;
+					const std::uint32_t neededPolls = in3DPreview ? 2u : 1u;
+					if (g_menuDecayResumePolls >= neededPolls) {
+						g_menuDecayResumePolls = 0;
+						nowYielding            = false;
+					}
+				}
+			}
+			if (nowYielding != wasYielding) {
+				g_menuDecayYielding.store(nowYielding, std::memory_order_release);
+				if (g_menuLagDebugLog.load(std::memory_order_relaxed) &&
+				    g_menuLagFixEnabled.load(std::memory_order_relaxed) &&
+				    g_menuDecayHookInstalled.load(std::memory_order_acquire)) {
+					if (nowYielding) {
+						REX::DEBUG(
+							"STQC: MenuDecayFix yielding world-texture lock under {} VRAM pressure (Local {}/{} MB, {}% >= {}% | panic=+{}) so 3D menu previews load freely.",
+							in3DPreview ? "3D-preview menu" : "high",
+							usageMB,
+							budgetMB,
+							pct,
+							yieldEnterPct,
+							currentBoost);
+					} else {
+						REX::DEBUG(
+							"STQC: MenuDecayFix resumed world-texture guard (Local {}/{} MB, {}%).",
+							usageMB,
+							budgetMB,
+							pct);
+					}
+				}
+			}
+			const bool purgeActive = g_purgeBoost.load(std::memory_order_relaxed) > 0;
+			g_surgicalDecayEnabled = (g_menuLagFixEnabled.load(std::memory_order_relaxed) && !nowYielding && !purgeActive) ? 1 : 0;
+			UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, currentBoost, purgeActive);
+		}
+
+		[[nodiscard]] bool IsGameWindowForeground() noexcept
+		{
+			const HWND fg = GetForegroundWindow();
+			if (!fg) {
+				return false;
+			}
+			DWORD fgPid = 0;
+			GetWindowThreadProcessId(fg, &fgPid);
+			return fgPid == GetCurrentProcessId();
+		}
+
+		void RestoreFgDamperIfActive() noexcept
+		{
+			std::scoped_lock lock{ g_fgDamperMutex };
+			g_fgDamperUntilMs.store(0, std::memory_order_release);
+			if (g_fgDamperActive) {
+				WriteEngineSettingHook<std::uint32_t>("uiMaximumIncreasePerIterationScreenSize:Textures"sv, g_fgDamperOrigMaxInc);
+				WriteEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, g_fgDamperOrigMinDec);
+				g_fgDamperActive = false;
+			}
+		}
+
+		void CancelFgDamperWithoutRestore() noexcept
+		{
+			std::scoped_lock lock{ g_fgDamperMutex };
+			g_fgDamperUntilMs.store(0, std::memory_order_release);
+			g_fgDamperActive = false;
+		}
+
+		void PollFgDamper(std::uint64_t a_now) noexcept
+		{
+			if (g_purgeBoost.load(std::memory_order_relaxed) > 0) {
+				return;
+			}
+			const auto until = g_fgDamperUntilMs.load(std::memory_order_acquire);
+			if (until == 0 && !g_fgDamperActive) {
+				return;
+			}
+
+			std::unique_lock lock{ g_fgDamperMutex, std::try_to_lock };
+			if (!lock.owns_lock()) {
+				return;
+			}
+
+			const auto curUntil = g_fgDamperUntilMs.load(std::memory_order_acquire);
+			const bool wantActive = (curUntil != 0 && a_now < curUntil);
+
+			if (wantActive && !g_fgDamperActive) {
+				g_fgDamperOrigMaxInc = ReadEngineSettingHook<std::uint32_t>("uiMaximumIncreasePerIterationScreenSize:Textures"sv, 64u);
+				g_fgDamperOrigMinDec = ReadEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, 512u);
+				const std::uint32_t dampedInc = std::min<std::uint32_t>(g_fgDamperOrigMaxInc, 34u);
+				const std::uint32_t dampedDec = std::min<std::uint32_t>(g_fgDamperOrigMinDec, 128u);
+				WriteEngineSettingHook<std::uint32_t>("uiMaximumIncreasePerIterationScreenSize:Textures"sv, dampedInc);
+				WriteEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, dampedDec);
+				g_fgDamperActive = true;
+				if (g_menuLagDebugLog.load(std::memory_order_relaxed)) {
+					REX::DEBUG(
+						"STQC: [FG Damper] Softening texture streaming (+{}/-{} -> +{}/-{} MB/iter for {} ms) while Frame Generation settles.",
+						g_fgDamperOrigMaxInc,
+						g_fgDamperOrigMinDec,
+						dampedInc,
+						dampedDec,
+						curUntil - a_now);
+				}
+			} else if (!wantActive && g_fgDamperActive) {
+				WriteEngineSettingHook<std::uint32_t>("uiMaximumIncreasePerIterationScreenSize:Textures"sv, g_fgDamperOrigMaxInc);
+				WriteEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, g_fgDamperOrigMinDec);
+				g_fgDamperActive = false;
+				g_fgDamperUntilMs.store(0, std::memory_order_release);
+				if (g_menuLagDebugLog.load(std::memory_order_relaxed)) {
+					REX::DEBUG(
+						"STQC: [FG Damper] Restored preset texture streaming (+{}/-{} MB/iter).",
+						g_fgDamperOrigMaxInc,
+						g_fgDamperOrigMinDec);
+				}
+			}
+		}
+
+		void StartEmergencyPurgeLocked(std::uint64_t a_now, std::string_view a_triggerReason, bool a_isAutoTrigger) noexcept
+		{
+			// Restore any active post-menu FG damper FIRST so Purge snapshots the real preset speeds.
+			RestoreFgDamperIfActive();
+			RefreshDxgiVideoMemoryReservation();
+
+			const auto vram             = QueryDxgiVram();
+			const auto engBefore        = ReadEngineBudgetSnapshot();
+			g_purgeStartLocalMB         = vram.localUsageMB;
+			g_purgeStartBudgetMB        = vram.localBudgetMB;
+			g_purgeStartSharedMB        = vram.nonLocalUsageMB;
+			g_purgeWasAutoTrigger       = a_isAutoTrigger;
+			g_purgeOrigMinDecrease      = ReadEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, 512u);
+			g_purgeOrigMinFreeBudget    = ReadEngineSettingHook<std::uint32_t>("uiMinimumFreeBudget:Textures"sv, 768u);
+			g_purgeModifiedMinFree      = false;
+			g_purgeOrigIgnoreBudget     = ReadEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, false);
+			g_purgeModifiedIgnoreBudget = false;
+			g_purgeOrigUpscaler         = ReadEngineSettingHook<std::uint32_t>("uiUpscalingTechnique:Display"sv, 0u);
+			g_purgeOrigFrameGen         = ReadEngineSettingHook<std::uint32_t>("uiFrameGenerationTech:Display"sv, 0u);
+			g_purgeOrigResScale         = ReadEngineSettingHook<float>("fRenderResolutionScaleFactor:Display"sv, 1.0f);
+			g_purgeOrigRecompile        = ReadEngineSettingHook<bool>("bAlwaysRecompile:RenderGraph"sv, false);
+			g_purgeModifiedUpscaler     = false;
+			g_purgeModifiedFrameGen     = false;
+			g_purgeHadFrameGen          = false;
+			g_purgeFgHitchSeen          = false;
+			g_purgeFgRepulseCount       = 0;
+			g_purgeModifiedResScale     = false;
+			g_purgeStageRtDone          = false;
+			g_purgeDlssInfo             = RefreshDlssRuntimeInfoImpl(false);
+
+			const std::int32_t dlssStrat = g_purgeDlssStrategy.load(std::memory_order_relaxed);
+			// v3.1.0: Strategy 1 [Default] uses Ordered 4-Stage Reset (FG=0 -> Upscaler->CAS ->
+			// CAS->Upscaler -> FG restore while textures remain held -> Release textures) universally
+			// for BOTH DLSS-G (1) and FSR3-FG (2) with any upscaler (DLSS/FSR2/FSR3/XeSS/OptiScaler).
+			// SafeNudge is strictly opt-in (iPurgeDlssStrategy = 2).
+			g_purgeUseSafeNudge = (dlssStrat == 2 && g_purgeOrigUpscaler > 2u);
+
+			// Ordered Frame Generation teardown: disable FG (DLSS-G=1 or FSR3-FG=2) FIRST during
+			// Stage 1 via Starfield's real OnDisplaySettingChanged callback (0x14083CF60) so FG
+			// swapchain/buffers actually tear down and drain cleanly before Stage 2 touches upscaler.
+			if (!g_purgeUseSafeNudge && dlssStrat != 0 && g_purgeOrigFrameGen > 0u) {
+				if (WriteDisplaySettingAndNotify<std::uint32_t>("uiFrameGenerationTech:Display"sv, 0u)) {
+					g_purgeModifiedFrameGen = true;
+					g_purgeHadFrameGen      = true;
+				}
+			}
+
+			// Drop uiMinimumFreeBudget to 0 during Purge so CheckBudget::Tick takes the budgetState==2
+			// fast path (which reads uiMinimumDecreasePerIterationScreenSize = 2048 MB) instead of
+			// budgetState==3 (which ignores uiMinimumDecrease and gates eviction on pendingEvictBytes).
+			// Only zero pendingEvictBytes if it is actually corrupt (<0 / >4 GB) OR if VRAM is truly
+			// >=100% of DXGI budget (where budgetState==3 remains active even with freeBudget=0), so
+			// legitimate in-flight D3D12 deferred texture frees are never disturbed unnecessarily.
+			const std::int64_t pendingMB      = engBefore.valid ? (engBefore.pendingEvictBytes / (1024LL * 1024LL)) : 0LL;
+			bool               clearedPending = false;
+			if (g_pendingEvictPtr) {
+				constexpr std::int64_t kMaxSanePendingBytes = 4LL * 1024LL * 1024LL * 1024LL;
+				const bool             corrupt = (engBefore.pendingEvictBytes < 0) || (engBefore.pendingEvictBytes > kMaxSanePendingBytes);
+				const bool             hardOverBudget =
+					engBefore.valid &&
+					engBefore.budgetState == 3 &&
+					vram.valid &&
+					vram.localUsageMB >= vram.localBudgetMB &&
+					engBefore.pendingEvictBytes > 0;
+				if (corrupt || hardOverBudget) {
+					(void)_InterlockedExchange64(g_pendingEvictPtr, 0);
+					clearedPending = true;
+				}
+			}
+			if (g_purgeOrigIgnoreBudget) {
+				if (WriteEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, false)) {
+					g_purgeModifiedIgnoreBudget = true;
+				}
+			}
+			if (g_purgeOrigMinFreeBudget > 0u) {
+				if (WriteEngineSettingHook<std::uint32_t>("uiMinimumFreeBudget:Textures"sv, 0u)) {
+					g_purgeModifiedMinFree = true;
+				}
+			}
+
+			g_purgeBoost.store(6, std::memory_order_relaxed);
+			g_surgicalDecayEnabled = 0;
+			g_consecutiveSlowTicks.store(0, std::memory_order_relaxed);
+			WriteEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, 2048u);
+			const bool rtPurgeReady = g_rtPurgeHookInstalled.load(std::memory_order_acquire);
+			if (!rtPurgeReady) {
+				WriteEngineSettingHook<bool>("bAlwaysRecompile:RenderGraph"sv, true);
+			}
+
+			g_purgeStage        = PurgeStage::FlushingTextures;
+			g_purgeStageStartMs = a_now;
+			g_purgeStageTicks   = 0;
+			g_purgeTotalStages  = g_purgeModifiedFrameGen ? 4u : 3u;
+
+			const char* dlssModeStr =
+				g_purgeUseSafeNudge     ? "SafeNudge(opt-in)" :
+				g_purgeModifiedFrameGen ? "Ordered4Stage(FG->Upscaler->FG->Tex)" : "StandardReset";
+
+			REX::WARN(
+				"STQC: [EMERGENCY PURGE] Stage 1/{} ({} | {} | syncCb={} rtPurge={}) — Flushing textures (+6 mip, -2048 MB/iter, freeBudget {}->0 MB, pendingEvict={} MB{}, budgetState={}) + RenderGraph pool purge (Local {}/{} MB ({}%), Shared {} MB, upscaler={}[{}], fg={})...",
+				g_purgeTotalStages,
+				a_triggerReason,
+				dlssModeStr,
+				g_onDisplaySettingChanged != nullptr,
+				rtPurgeReady,
+				g_purgeOrigMinFreeBudget,
+				pendingMB,
+				clearedPending ? " [cleared]" : "",
+				engBefore.valid ? static_cast<int>(engBefore.budgetState) : -1,
+				vram.localUsageMB,
+				vram.localBudgetMB,
+				vram.localPct,
+				vram.nonLocalUsageMB,
+				g_purgeOrigUpscaler,
+				g_purgeDlssInfo.UpscalerName(),
+				g_purgeOrigFrameGen);
+		}
+
+		void FinishEmergencyPurgeLocked(std::uint64_t a_now) noexcept
+		{
+			g_purgeBoost.store(0, std::memory_order_relaxed);
+			g_panicBoost.store(0, std::memory_order_relaxed);
+			WriteEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, g_purgeOrigMinDecrease);
+			if (g_purgeModifiedMinFree) {
+				WriteEngineSettingHook<std::uint32_t>("uiMinimumFreeBudget:Textures"sv, g_purgeOrigMinFreeBudget);
+				g_purgeModifiedMinFree = false;
+			}
+			if (g_purgeModifiedIgnoreBudget) {
+				WriteEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, g_purgeOrigIgnoreBudget);
+				g_purgeModifiedIgnoreBudget = false;
+			} else {
+				RestoreWatchdogIgnoreBudgetIfNeeded();
+			}
+
+			const bool yielding    = g_menuDecayYielding.load(std::memory_order_acquire);
+			g_surgicalDecayEnabled = (g_menuLagFixEnabled.load(std::memory_order_relaxed) && !yielding) ? 1 : 0;
+
+			g_purgeStage        = PurgeStage::Idle;
+			g_purgeStageRtDone  = false;
+			g_rtPurgeDoneSeq.store(g_rtPurgeReqSeq.load(std::memory_order_acquire), std::memory_order_release);
+			g_lastPurgeFinishMs = a_now;
+			g_consecutiveSlowTicks.store(0, std::memory_order_relaxed);
+			if (g_purgeHadFrameGen) {
+				// v3.0.3NV: Ramp textures back gently (+34/-128 MB/iter for 2.0s) after Stage 4/4
+				// so freshly restored DLSS-G never gets hit by a sudden streaming spike.
+				g_fgDamperUntilMs.store(a_now + 2000ULL, std::memory_order_release);
+				g_purgeHadFrameGen = false;
+			}
+
+			const auto vram = QueryDxgiVram();
+			const auto eng  = ReadEngineBudgetSnapshot();
+			GpuPoolTelemetry pools{};
+			ReadGpuPoolTelemetrySEH(pools);
+			REX::INFO(
+				"STQC: [EMERGENCY PURGE] Complete! Local {} -> {} MB (Budget {} MB, {}%) | Shared {} -> {} MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | state={} pendingEvict={} MB — textures streaming back to active preset.",
+				g_purgeStartLocalMB,
+				vram.localUsageMB,
+				vram.localBudgetMB,
+				vram.localPct,
+				g_purgeStartSharedMB,
+				vram.nonLocalUsageMB,
+				pools.d3d12maBlockMB,
+				pools.d3d12maAllocMB,
+				pools.rgMB,
+				pools.rgSlabs,
+				pools.slMB,
+				pools.slSlabs,
+				pools.gpuMgrMB,
+				pools.gpuMgrSlabs,
+				eng.valid ? static_cast<int>(eng.budgetState) : -1,
+				eng.valid ? (eng.pendingEvictBytes / (1024LL * 1024LL)) : 0LL);
+		}
+
+		// -------------------------------------------------------------------------
+		// v2.1.1 Emergency GPU / VRAM / RenderGraph / Upscaler Purge (Hotkey F10 + Auto-Lockup)
+		//
+		// Recovers in-game from stuck 100% GPU / 1 FPS menu lockups without restarting:
+		//  Stage 1: Flush all streamed textures (+6 mip, -2048 MB/iter) + bAlwaysRecompile:RenderGraph=1;
+		//           wait until VRAM drops >=256 MB OR >=4 frames (completing iNumFlushReleaseFrames=3)
+		//  Stage 2: Pulse uiUpscalingTechnique:Display (DLSS/FSR/XeSS -> CAS) or fRenderResolutionScaleFactor
+		//           while VRAM is freshly cleared so stuck DLSS/RT heaps are destroyed & freed
+		//  Stage 3: Restore upscaler + RenderGraph in clean Dedicated Local VRAM, hold briefly,
+		//           then release texture flush so presets stream back smoothly.
+		// -------------------------------------------------------------------------
+		void PollEmergencyPurge(bool a_autoTrigger, std::uint64_t a_tickGap) noexcept
+		{
+			if (!g_dxgiReady.load(std::memory_order_acquire)) {
+				return;
+			}
+
+			std::unique_lock lock{ g_purgeMutex, std::try_to_lock };
+			if (!lock.owns_lock()) {
+				return;
+			}
+
+			const auto now = NowMs();
+
+			if (g_purgeStage == PurgeStage::Idle) {
+				if (g_isLoadingMenuOpen.load(std::memory_order_acquire)) {
+					return;
+				}
+
+				// 1. Check manual hotkey (3s cooldown)
+				const std::int32_t vk = g_purgeHotkeyVK.load(std::memory_order_relaxed);
+				if (vk > 0 && vk <= 255) {
+					if (!IsGameWindowForeground()) {
+						(void)GetAsyncKeyState(vk);
+						g_purgeKeyWasDown = false;
+					} else {
+						const SHORT keyState   = GetAsyncKeyState(vk);
+						const bool  isDown     = (keyState & 0x8000) != 0;
+						const bool  wasPressed = (keyState & 0x0001) != 0;
+						const bool  trigger    = !g_purgeKeyWasDown && (isDown || wasPressed);
+						g_purgeKeyWasDown      = isDown;
+
+						if (trigger && (g_lastPurgeFinishMs == 0 || (now - g_lastPurgeFinishMs) >= 3000ULL)) {
+							char reasonBuf[32]{};
+							std::snprintf(reasonBuf, sizeof(reasonBuf), "Hotkey VK=0x%X", static_cast<unsigned>(vk));
+							StartEmergencyPurgeLocked(now, reasonBuf, false);
+							return;
+						}
+					}
+				}
+
+				// 2. Check automatic lockup recovery (leaky-bucket slow-frame score >=4, strict 20s cooldown)
+				if (a_autoTrigger &&
+				    g_autoPurgeOnLockup.load(std::memory_order_relaxed) &&
+				    (g_lastPurgeFinishMs == 0 || (now - g_lastPurgeFinishMs) >= 20000ULL)) {
+					StartEmergencyPurgeLocked(now, "Auto-Lockup >=4 slow frames"sv, true);
+				}
+				return;
+			}
+
+			const auto elapsed = now - g_purgeStageStartMs;
+
+			// Wait for any dispatched Main-Thread DisplaySettingSync callback (0x14083CF60) or
+			// Render-Thread Deep VRAM Purge pass to finish before advancing stages.
+			if (g_purgePendingMainTasks.load(std::memory_order_acquire) > 0u && elapsed < 4000ULL) {
+				return;
+			}
+			if (IsRenderThreadPurgePending() && (now - g_purgeRtWaitStartMs) < 3500ULL) {
+				return;
+			}
+
+			++g_purgeStageTicks;
+
+			if (g_purgeStage == PurgeStage::FlushingTextures) {
+				const auto vram = QueryDxgiVram();
+				const bool vramDropped =
+					vram.valid &&
+					g_purgeStartLocalMB > 256ULL &&
+					(vram.localUsageMB + 256ULL <= g_purgeStartLocalMB);
+				const bool fgBudgetReclaimed =
+					vram.valid &&
+					g_purgeStartBudgetMB > 0ULL &&
+					(vram.localBudgetMB >= g_purgeStartBudgetMB + 200ULL);
+				const bool fgVramCleared =
+					vram.valid &&
+					g_purgeStartLocalMB > 512ULL &&
+					(vram.localUsageMB + 512ULL <= g_purgeStartLocalMB);
+
+				// Ensure D3D12's 3-frame deferred release queue (iNumFlushReleaseFrames=3) has actually
+				// freed memory BEFORE Stage 2 resets upscaler/RenderGraph.
+				// When FG was turned off in Stage 1/4, wait until DXGI confirms FG actually released its
+				// buffers (budget expands >=+200 MB or Local drops >=512 MB) before proceeding to Stage 2.
+				bool flushReady = false;
+				if (g_purgeModifiedFrameGen) {
+					flushReady =
+						(elapsed >= 600ULL && g_purgeStageTicks >= 3u && (fgBudgetReclaimed || fgVramCleared)) ||
+						(elapsed >= 3500ULL && g_purgeStageTicks >= 4u) ||
+						(elapsed >= 6000ULL && g_purgeStageTicks >= 2u);
+				} else {
+					flushReady =
+						(elapsed >= 600ULL && g_purgeStageTicks >= 2u && vramDropped) ||
+						(elapsed >= 600ULL && g_purgeStageTicks >= 4u) ||
+						(elapsed >= 2500ULL && g_purgeStageTicks >= 2u);
+				}
+
+				if (flushReady) {
+					// v3.1.2 Pass 1: Run Render-Thread Deep Purge (GPU queue flush + DeferredRelease drain +
+					// RenderGraphResourcePool::PurgeAll + zero-grace empty-slab destruction + WDDM re-promotion)
+					// BEFORE Stage 2 resets the upscaler so all freed texture/FG/RG slabs are reclaimed immediately.
+					if (g_rtPurgeHookInstalled.load(std::memory_order_acquire) && !g_purgeStageRtDone) {
+						g_purgeStageRtDone = true;
+						RequestRenderThreadDeepPurge("Stage1->2", now);
+						return;
+					}
+
+					const auto vramPostRt = QueryDxgiVram();
+					std::uint32_t tempUpscaler = g_purgeOrigUpscaler;
+					if (g_purgeUseSafeNudge) {
+						// Safe Nudge (opt-in): rebuild RenderGraph/RT heaps without tearing down upscaler context.
+						const float nudged = (g_purgeOrigResScale > 0.55f)
+						                         ? std::clamp(g_purgeOrigResScale - 0.05f, 0.50f, 0.95f)
+						                         : std::clamp(g_purgeOrigResScale + 0.05f, 0.55f, 1.00f);
+						if (WriteDisplaySettingAndNotify<float>("fRenderResolutionScaleFactor:Display"sv, nudged)) {
+							g_purgeModifiedResScale = true;
+						}
+					} else if (g_purgeOrigUpscaler > 2u) {
+						// Switch DLSS/FSR2/FSR3/XeSS -> CAS (2) via OnDisplaySettingChanged to tear down
+						// stuck upscaler context, reset temporal history, and invalidate RenderGraphs.
+						if (WriteDisplaySettingAndNotify<std::uint32_t>("uiUpscalingTechnique:Display"sv, 2u)) {
+							g_purgeModifiedUpscaler = true;
+							tempUpscaler            = 2u;
+						}
+					} else if (g_purgeOrigResScale > 0.55f) {
+						const float nudged = std::clamp(g_purgeOrigResScale - 0.05f, 0.50f, 0.95f);
+						if (WriteDisplaySettingAndNotify<float>("fRenderResolutionScaleFactor:Display"sv, nudged)) {
+							g_purgeModifiedResScale = true;
+						}
+					}
+
+					g_purgeStage        = PurgeStage::ResettingUpscaler;
+					g_purgeStageStartMs = now;
+					g_purgeStageTicks   = 0;
+					g_purgeStageRtDone  = false;
+
+					REX::WARN(
+						"STQC: [EMERGENCY PURGE] Stage 2/{} ({}) — Resetting upscaler/RT heaps in cleared VRAM (Local {}/{} MB ({}%), Shared {} MB | upscaler {} -> {}, fgOff={}, resScaleNudge={})...",
+						g_purgeTotalStages,
+						g_purgeUseSafeNudge ? "Safe Nudge" : "Full Reset",
+						vramPostRt.localUsageMB,
+						vramPostRt.localBudgetMB,
+						vramPostRt.localPct,
+						vramPostRt.nonLocalUsageMB,
+						g_purgeOrigUpscaler,
+						tempUpscaler,
+						g_purgeModifiedFrameGen,
+						g_purgeModifiedResScale);
+				}
+				return;
+			}
+
+			if (g_purgeStage == PurgeStage::ResettingUpscaler) {
+				// v3.1.1: ALL temporal upscalers (DLSS=4, FSR2=8, FSR3=16, XeSS=32) use double-deferred
+				// D3D12 destruction (render thread -> 3-frame GPU ring = 4 frames). Hold at least 5 ticks
+				// so the old context is 100% destroyed before Stage 3 creates a fresh one (prevents XeSS 1.2
+				// async-pipeline overlap and DLSS/FSR3 VRAM double-allocation).
+				const bool isXeSS = (g_purgeOrigUpscaler == 32u);
+				const bool needsExtendedDrain =
+					g_purgeModifiedFrameGen ||
+					g_purgeDlssInfo.optiScalerDetected ||
+					(g_purgeOrigUpscaler > 2u);
+				const std::uint64_t minStage2Ms    = isXeSS ? 1400ULL : (needsExtendedDrain ? 1000ULL : 600ULL);
+				const std::uint32_t minStage2Ticks = needsExtendedDrain ? 5u : 2u;
+
+				if ((elapsed >= minStage2Ms && g_purgeStageTicks >= minStage2Ticks) ||
+				    (elapsed >= 3500ULL && g_purgeStageTicks >= 3u)) {
+					// v3.1.2 Pass 2: Drain the destroyed upscaler/CAS RenderGraph slabs & re-promote
+					// surviving heaps right BEFORE Stage 3 recreates DLSS/FSR/XeSS in clean VRAM.
+					if (g_rtPurgeHookInstalled.load(std::memory_order_acquire) && !g_purgeStageRtDone) {
+						g_purgeStageRtDone = true;
+						RequestRenderThreadDeepPurge("Stage2->3", now);
+						return;
+					}
+
+					if (g_purgeModifiedUpscaler) {
+						WriteDisplaySettingAndNotify<std::uint32_t>("uiUpscalingTechnique:Display"sv, g_purgeOrigUpscaler);
+						g_purgeModifiedUpscaler = false;
+					}
+					if (g_purgeModifiedResScale) {
+						WriteDisplaySettingAndNotify<float>("fRenderResolutionScaleFactor:Display"sv, g_purgeOrigResScale);
+						g_purgeModifiedResScale = false;
+					}
+					if (!g_rtPurgeHookInstalled.load(std::memory_order_acquire)) {
+						WriteEngineSettingHook<bool>("bAlwaysRecompile:RenderGraph"sv, g_purgeOrigRecompile);
+					}
+
+					const auto vram     = QueryDxgiVram();
+					g_purgeStage        = PurgeStage::RestoringPipeline;
+					g_purgeStageStartMs = now;
+					g_purgeStageTicks   = 0;
+					g_purgeStageRtDone  = false;
+
+					REX::INFO(
+						"STQC: [EMERGENCY PURGE] Stage 3/{} — Restored upscaler ({}[{}]) & RenderGraph in fresh VRAM (Local {}/{} MB ({}%), Shared {} MB | fgPendingRestore={}) — stabilizing before re-streaming textures...",
+						g_purgeTotalStages,
+						g_purgeOrigUpscaler,
+						g_purgeDlssInfo.UpscalerName(),
+						vram.localUsageMB,
+						vram.localBudgetMB,
+						vram.localPct,
+						vram.nonLocalUsageMB,
+						g_purgeModifiedFrameGen);
+				}
+				return;
+			}
+
+			if (g_purgeStage == PurgeStage::RestoringPipeline) {
+				if (g_purgeHadFrameGen && a_tickGap >= 400ULL && a_tickGap < 10000ULL) {
+					g_purgeFgHitchSeen = true;
+				}
+				if (elapsed >= 700ULL && g_purgeStageTicks >= 3u) {
+					if (g_purgeModifiedFrameGen) {
+						const auto vramPreFg = QueryDxgiVram();
+						if (vramPreFg.valid && (vramPreFg.localUsageMB + 380ULL > vramPreFg.localBudgetMB)) {
+							const std::uint64_t availMB =
+								(vramPreFg.localBudgetMB > vramPreFg.localUsageMB)
+									? (vramPreFg.localBudgetMB - vramPreFg.localUsageMB)
+									: 0ULL;
+							REX::WARN(
+								"STQC: [EMERGENCY PURGE] Stage 4/4 VRAM advisory — Local {}/{} MB ({}%) leaves only {} MB free before FG (+~390 MB); background GPU apps may be shrinking DXGI budget.",
+								vramPreFg.localUsageMB,
+								vramPreFg.localBudgetMB,
+								vramPreFg.localPct,
+								availMB);
+						}
+						// Stage 4/4: Restore Frame Generation via OnDisplaySettingChanged while g_purgeBoost (+6 mip)
+						// STILL holds textures low so DLSS-G / FSR3-FG allocates its swapchain/OF buffers
+						// cleanly in cleared VRAM BEFORE textures stream back!
+						WriteDisplaySettingAndNotify<std::uint32_t>("uiFrameGenerationTech:Display"sv, g_purgeOrigFrameGen);
+						g_purgeModifiedFrameGen = false;
+
+						const auto vram     = QueryDxgiVram();
+						g_purgeStage        = PurgeStage::RestoringFrameGen;
+						g_purgeStageStartMs = now;
+						g_purgeStageTicks   = 0;
+						g_purgeStageRtDone  = false;
+
+						REX::INFO(
+							"STQC: [EMERGENCY PURGE] Stage 4/4 — Restored Frame Generation ({}) in cleared VRAM (Local {}/{} MB ({}%), Shared {} MB) — holding textures briefly while FG settles...",
+							g_purgeOrigFrameGen,
+							vram.localUsageMB,
+							vram.localBudgetMB,
+							vram.localPct,
+							vram.nonLocalUsageMB);
+						return;
+					}
+
+					FinishEmergencyPurgeLocked(now);
+				}
+				return;
+			}
+
+			if (g_purgeStage == PurgeStage::RestoringFrameGen) {
+				if (g_purgeHadFrameGen && a_tickGap >= 400ULL && a_tickGap < 10000ULL) {
+					g_purgeFgHitchSeen = true;
+				}
+				// Hold textures low (1500 ms / 4 ticks) after restoring FG so optical flow & swapchain pacing lock cleanly.
+				if ((elapsed >= 1500ULL && g_purgeStageTicks >= 4u) ||
+				    (elapsed >= 3000ULL && g_purgeStageTicks >= 2u)) {
+					if (g_purgeHadFrameGen && g_purgeFgHitchSeen && g_purgeFgRepulseCount < 1u) {
+						const auto vram = QueryDxgiVram();
+						// v3.1.2: Gate Stage 4b/4 strictly on real VRAM headroom (<94% & >=350 MB free).
+						// When VRAM is saturated (>=94%), a >=400 ms tick is WDDM PCIe paging, NOT FG desync —
+						// cycling SwapChain 0x142A2ED80 again under saturated VRAM fragments heaps and worsens demotion.
+						const bool vramCleanForRepulse =
+							vram.valid &&
+							vram.localPct < 94ULL &&
+							(vram.localUsageMB + 350ULL <= vram.localBudgetMB);
+						if (vramCleanForRepulse) {
+							++g_purgeFgRepulseCount;
+							g_purgeFgHitchSeen = false;
+							WriteDisplaySettingAndNotify<std::uint32_t>("uiFrameGenerationTech:Display"sv, 0u);
+
+							g_purgeStage        = PurgeStage::RepulsingFrameGen;
+							g_purgeStageStartMs = now;
+							g_purgeStageTicks   = 0;
+							g_purgeStageRtDone  = false;
+
+							REX::WARN(
+								"STQC: [EMERGENCY PURGE] Stage 4b/4 (Auto FG Re-Pulse) — Detected >=400 ms hitch during FG restore; cycling Frame Generation ({} -> 0 -> {}) in cleared VRAM (Local {}/{} MB ({}%))...",
+								g_purgeOrigFrameGen,
+								g_purgeOrigFrameGen,
+								vram.localUsageMB,
+								vram.localBudgetMB,
+								vram.localPct);
+							return;
+						}
+						REX::WARN(
+							"STQC: [EMERGENCY PURGE] Skipping Stage 4b/4 FG Re-Pulse — VRAM is tight (Local {}/{} MB, {}%); avoiding extra SwapChain rebuild under WDDM pressure.",
+							vram.localUsageMB,
+							vram.localBudgetMB,
+							vram.localPct);
+					}
+					FinishEmergencyPurgeLocked(now);
+				}
+				return;
+			}
+
+			if (g_purgeStage == PurgeStage::RepulsingFrameGen) {
+				if ((elapsed >= 1000ULL && g_purgeStageTicks >= 4u) ||
+				    (elapsed >= 3000ULL && g_purgeStageTicks >= 2u)) {
+					WriteDisplaySettingAndNotify<std::uint32_t>("uiFrameGenerationTech:Display"sv, g_purgeOrigFrameGen);
+
+					const auto vram     = QueryDxgiVram();
+					g_purgeStage        = PurgeStage::RestoringFrameGen;
+					g_purgeStageStartMs = now;
+					g_purgeStageTicks   = 0;
+
+					REX::INFO(
+						"STQC: [EMERGENCY PURGE] Stage 4b/4 — Re-enabled Frame Generation ({}) in clean VRAM (Local {}/{} MB ({}%)) — settling before releasing textures...",
+						g_purgeOrigFrameGen,
+						vram.localUsageMB,
+						vram.localBudgetMB,
+						vram.localPct);
+				}
+			}
+		}
+
+		void RefreshMenuDecayCooldownFlag() noexcept
+		{
+			if (!g_menuLagFixEnabled.load(std::memory_order_relaxed)) {
+				g_menuDecayCooldownFlag = 0;
+				return;
+			}
+			if (g_isMenuPaused.load(std::memory_order_acquire)) {
+				g_menuDecayCooldownFlag = 1;
+				return;
+			}
+			const auto resumeAt = g_resumeAtTickMs.load(std::memory_order_acquire);
+			if (resumeAt != 0) {
+				if (NowMs() < resumeAt) {
+					g_menuDecayCooldownFlag = 1;
+					return;
+				}
+				g_resumeAtTickMs.store(0, std::memory_order_release);
+			}
+			g_menuDecayCooldownFlag = 0;
+		}
+
+		[[nodiscard]] bool ShouldPauseStreamer() noexcept
+		{
+			// When the surgical SortLODs texture-decay hook is active, NEVER pause ScreenSizeBasedLOD!
+			// World textures keep their pre-menu screenSize while 3D menu previews (spacesuits,
+			// planets, weapons, ships) continue upgrading smoothly to full resolution.
+			if (g_menuDecayHookInstalled.load(std::memory_order_acquire)) {
+				return false;
+			}
+			if (!g_menuLagFixEnabled.load(std::memory_order_relaxed)) {
+				return false;
+			}
+			// Fallback legacy PauseMenu full-pause: never pause when VRAM is >=90% of DXGI budget
+			// or while VRAM Watchdog panic relief is active, so textures can evict immediately.
+			if (g_vramHighPressure.load(std::memory_order_acquire)) {
+				return false;
+			}
+			if (g_isMenuPaused.load(std::memory_order_acquire)) {
+				return true;
+			}
+			const auto resumeAt = g_resumeAtTickMs.load(std::memory_order_acquire);
+			if (resumeAt != 0) {
+				if (NowMs() < resumeAt) {
+					return true;
+				}
+				g_resumeAtTickMs.store(0, std::memory_order_release);
+			}
+			return false;
+		}
+
+		void Hook_ScreenSizeBasedLOD_Tick(StreamerTickPayload* a_payload)
+		{
+			g_lastTickThreadId.store(GetCurrentThreadId(), std::memory_order_relaxed);
+			const auto    tickNow        = NowMs();
+			const auto    prevTick       = g_lastTickMs.exchange(tickNow, std::memory_order_relaxed);
+			std::uint64_t lastTickGap    = 0;
+			bool          autoPurgeReady = false;
+			if (prevTick != 0 && tickNow > prevTick && g_dxgiReady.load(std::memory_order_acquire)) {
+				const auto tickGap    = tickNow - prevTick;
+				lastTickGap           = tickGap;
+				const bool inLoading  = g_isLoadingMenuOpen.load(std::memory_order_acquire);
+				const bool inMainMenu = g_isMainMenuOpen.load(std::memory_order_acquire);
+				const bool inMenu     = g_isMenuPaused.load(std::memory_order_acquire);
+				const bool worldReady = g_maxSeenHandle.load(std::memory_order_relaxed) >= 128u;
+
+				// v3.0.4NV Leaky-bucket lockup detector:
+				// Ignore MainMenu idle ticks (~16.6s), loading screens, open pause/inventory menus,
+				// active Purges, and >=10s alt-tab/settings stalls.
+				// A single 350-390 ms frame during a 1-3 FPS lockup no longer wipes the counter;
+				// score increments on ticks >=280 ms (+2 if >=900 ms) and decays -1 only on healthy <120 ms ticks.
+				if (inLoading || inMainMenu || inMenu || !worldReady || tickGap >= 10000ULL ||
+				    g_purgeBoost.load(std::memory_order_relaxed) > 0) {
+					g_consecutiveSlowTicks.store(0, std::memory_order_relaxed);
+				} else if (tickGap >= 280ULL) {
+					const std::uint32_t add = (tickGap >= 900ULL) ? 2u : 1u;
+					std::uint32_t       cur = g_consecutiveSlowTicks.load(std::memory_order_relaxed);
+					std::uint32_t       nxt = 0;
+					do {
+						nxt = std::min<std::uint32_t>(cur + add, 8u);
+					} while (!g_consecutiveSlowTicks.compare_exchange_weak(cur, nxt, std::memory_order_relaxed));
+					if (nxt >= 4u) {
+						autoPurgeReady = true;
+					}
+				} else if (tickGap < 120ULL) {
+					std::uint32_t cur = g_consecutiveSlowTicks.load(std::memory_order_relaxed);
+					while (cur > 0u &&
+					       !g_consecutiveSlowTicks.compare_exchange_weak(cur, cur - 1u, std::memory_order_relaxed)) {
+					}
+				}
+
+				if (tickGap >= 400ULL &&
+				    !inLoading &&
+				    !inMainMenu &&
+				    worldReady &&
+				    g_vramWatchdogDebugLog.load(std::memory_order_relaxed)) {
+					const auto lastHitch = g_lastHitchLogMs.load(std::memory_order_relaxed);
+					if (lastHitch == 0 || (tickNow - lastHitch) >= 2000ULL) {
+						g_lastHitchLogMs.store(tickNow, std::memory_order_relaxed);
+						const auto  vram = QueryDxgiVram();
+						std::string menuSnap;
+						{
+							std::scoped_lock lock{ g_menuMutex };
+							menuSnap = g_openPauseMenus.empty()
+							               ? (g_lastOpenedMenuName.empty() ? "None" : ("closed:" + g_lastOpenedMenuName))
+							               : g_lastOpenedMenuName;
+						}
+						REX::WARN(
+							"STQC: HITCH DETECTED (tickGap={} ms, menu='{}', local={}/{} MB ({}%), shared={} MB, panic=+{})",
+							tickGap,
+							menuSnap,
+							vram.localUsageMB,
+							vram.localBudgetMB,
+							vram.localPct,
+							vram.nonLocalUsageMB,
+							g_panicBoost.load(std::memory_order_relaxed));
+					}
+				}
+			}
+
+			HealCorruptPendingEvictFast(tickNow);
+			PollVramWatchdog();
+			PollEmergencyPurge(autoPurgeReady, lastTickGap);
+			PollFgDamper(tickNow);
+			RefreshMenuDecayCooldownFlag();
+
+			if (g_rtPurgeInProgress.load(std::memory_order_acquire) || ShouldPauseStreamer()) {
+				if (!g_rtPurgeInProgress.load(std::memory_order_relaxed)) {
+					g_skippedTicks.fetch_add(1, std::memory_order_relaxed);
+				}
+				// CRITICAL: mirror the epilogue of 0x142A4BAE0 so the streamer's
+				// active-task refcount stays balanced and shutdown never spins.
+				if (a_payload && a_payload->activeTaskCount) {
+					_InterlockedDecrement(a_payload->activeTaskCount);
+				}
+				return;
+			}
+
+			g_origScreenSizeTick(a_payload);
+		}
+
+		class MenuLagSink final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+		{
+		public:
+			static MenuLagSink& GetSingleton() noexcept
+			{
+				static MenuLagSink instance;
+				return instance;
+			}
+
+			RE::BSEventNotifyControl ProcessEvent(
+				const RE::MenuOpenCloseEvent& a_event,
+				RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+			{
+				const char* rawName = a_event.menuName.c_str();
+				if (!rawName || rawName[0] == '\0') {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+
+				const std::string_view name{ rawName };
+				if (name == "LoadingMenu"sv) {
+					g_isLoadingMenuOpen.store(a_event.opening, std::memory_order_release);
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				if (name == "MainMenu"sv) {
+					g_isMainMenuOpen.store(a_event.opening, std::memory_order_release);
+					return RE::BSEventNotifyControl::kContinue;
+				}
+
+				const bool surgical = g_menuDecayHookInstalled.load(std::memory_order_acquire);
+				if (surgical ? !IsDecayGuardedMenu(name) : !IsPauseOnlyMenu(name)) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+
+				const bool dbg     = g_menuLagDebugLog.load(std::memory_order_relaxed);
+				const bool enabled = g_menuLagFixEnabled.load(std::memory_order_relaxed);
+
+				std::scoped_lock lock{ g_menuMutex };
+				if (a_event.opening) {
+					const bool wasEmpty = g_openPauseMenus.empty();
+					g_openPauseMenus.emplace(name);
+					g_lastOpenedMenuName.assign(name);
+					g_isMenuPaused.store(true, std::memory_order_release);
+					if (IsHeavy3DPreviewMenu(name)) {
+						g_is3DPreviewMenuOpen.store(true, std::memory_order_release);
+					}
+					g_resumeAtTickMs.store(0, std::memory_order_release);
+					if (surgical && enabled) {
+						g_menuDecayCooldownFlag = 1;
+					}
+					if (wasEmpty) {
+						g_skippedTicks.store(0, std::memory_order_relaxed);
+						g_menuDecaySessionStart = ReadMenuDecayPreservedCount();
+						if (dbg && enabled) {
+							const auto vram = QueryDxgiVram();
+							if (surgical) {
+								REX::DEBUG(
+									"STQC: MenuDecayFix preserving world textures (opened '{}' | local={}/{} MB ({}%), shared={} MB).",
+									name,
+									vram.localUsageMB,
+									vram.localBudgetMB,
+									vram.localPct,
+									vram.nonLocalUsageMB);
+							} else {
+								REX::DEBUG(
+									"STQC: MenuLagFix (fallback) paused ScreenSizeBasedLOD (opened '{}' | local={}/{} MB ({}%), shared={} MB).",
+									name,
+									vram.localUsageMB,
+									vram.localBudgetMB,
+									vram.localPct,
+									vram.nonLocalUsageMB);
+							}
+						}
+					}
+				} else {
+					g_openPauseMenus.erase(std::string{ name });
+					bool any3DPreview = false;
+					for (const auto& openName : g_openPauseMenus) {
+						if (IsHeavy3DPreviewMenu(openName)) {
+							any3DPreview = true;
+							break;
+						}
+					}
+					g_is3DPreviewMenuOpen.store(any3DPreview, std::memory_order_release);
+					if (g_openPauseMenus.empty()) {
+						const auto cooldown = g_menuCooldownMs.load(std::memory_order_relaxed);
+						if (cooldown > 0) {
+							g_resumeAtTickMs.store(NowMs() + cooldown, std::memory_order_release);
+							if (surgical && enabled) {
+								g_menuDecayCooldownFlag = 1;
+							}
+						} else {
+							g_resumeAtTickMs.store(0, std::memory_order_release);
+							g_menuDecayCooldownFlag = 0;
+						}
+						g_isMenuPaused.store(false, std::memory_order_release);
+						if (g_dlssFgActiveCached.load(std::memory_order_acquire) &&
+						    g_purgeBoost.load(std::memory_order_relaxed) == 0) {
+							// v3.0.3NV: Soften texture streaming/eviction for 1.2s while Starfield
+							// re-enables DLSS-G Frame Generation after closing menus.
+							g_fgDamperUntilMs.store(NowMs() + 1200ULL, std::memory_order_release);
+						}
+						if (dbg && enabled) {
+							const auto vram = QueryDxgiVram();
+							if (surgical) {
+								const auto preserved = ReadMenuDecayPreservedCount() - g_menuDecaySessionStart;
+								REX::DEBUG(
+									"STQC: MenuDecayFix releasing guard after {} ms cooldown (closed '{}', preserved {} checks | local={}/{} MB ({}%), shared={} MB).",
+									cooldown,
+									name,
+									preserved,
+									vram.localUsageMB,
+									vram.localBudgetMB,
+									vram.localPct,
+									vram.nonLocalUsageMB);
+							} else {
+								REX::DEBUG(
+									"STQC: MenuLagFix (fallback) resuming after {} ms cooldown (closed '{}', skipped {} ticks | local={}/{} MB ({}%), shared={} MB).",
+									cooldown,
+									name,
+									g_skippedTicks.load(std::memory_order_relaxed),
+									vram.localUsageMB,
+									vram.localBudgetMB,
+									vram.localPct,
+									vram.nonLocalUsageMB);
+							}
+						}
+					}
+				}
+
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
+		// -------------------------------------------------------------------------
+		// Minimal, deterministic x86-64 code builder for our native trampoline stubs.
+		// -------------------------------------------------------------------------
+		struct CodeBuf
+		{
+			std::vector<std::uint8_t> bytes;
+
+			void emit(std::initializer_list<std::uint8_t> a_list)
+			{
+				bytes.insert(bytes.end(), a_list.begin(), a_list.end());
+			}
+
+			void emitI32(std::int32_t a_val)
+			{
+				const auto offset = bytes.size();
+				bytes.resize(offset + sizeof(a_val));
+				std::memcpy(bytes.data() + offset, &a_val, sizeof(a_val));
+			}
+
+			void emitU64(std::uint64_t a_val)
+			{
+				const auto offset = bytes.size();
+				bytes.resize(offset + sizeof(a_val));
+				std::memcpy(bytes.data() + offset, &a_val, sizeof(a_val));
+			}
+
+			[[nodiscard]] std::size_t emitRel8Branch(std::uint8_t a_opcode)
+			{
+				bytes.push_back(a_opcode);
+				const std::size_t dispPos = bytes.size();
+				bytes.push_back(0x00);
+				return dispPos;
+			}
+
+			[[nodiscard]] bool patchRel8(std::size_t a_dispPos, std::size_t a_targetPos) noexcept
+			{
+				const auto rel = static_cast<std::intptr_t>(a_targetPos) - static_cast<std::intptr_t>(a_dispPos + 1);
+				if (rel < -128 || rel > 127) {
+					return false;
+				}
+				bytes[a_dispPos] = static_cast<std::uint8_t>(static_cast<std::int8_t>(rel));
+				return true;
+			}
+		};
+
+		[[nodiscard]] bool VerifyBytes(std::uintptr_t a_addr, std::span<const std::uint8_t> a_expected) noexcept
+		{
+			return std::memcmp(reinterpret_cast<const void*>(a_addr), a_expected.data(), a_expected.size()) == 0;
+		}
+
+		// Writes a 5-byte near CALL (0xE8) or JMP (0xE9) from a_site to a_stub, padding remaining bytes with NOPs (0x90).
+		[[nodiscard]] bool WriteRel5WithNops(std::uint8_t a_opcode, std::uintptr_t a_site, std::size_t a_totalLen, std::uintptr_t a_stub)
+		{
+			const auto rel = static_cast<std::intptr_t>(a_stub) - static_cast<std::intptr_t>(a_site + 5);
+			if (rel < INT32_MIN || rel > INT32_MAX) {
+				REX::ERROR("STQC: Trampoline stub out of +-2GB range (site=0x{:X}, stub=0x{:X}).", a_site, a_stub);
+				return false;
+			}
+
+			std::vector<std::uint8_t> patch(a_totalLen, 0x90);
+			patch[0] = a_opcode;
+			const auto rel32 = static_cast<std::int32_t>(rel);
+			std::memcpy(patch.data() + 1, &rel32, sizeof(rel32));
+
+			return REL::WriteSafe(a_site, std::span<const std::uint8_t>{ patch });
+		}
+
+		[[nodiscard]] bool WriteCall5WithNops(std::uintptr_t a_site, std::size_t a_totalLen, std::uintptr_t a_stub)
+		{
+			return WriteRel5WithNops(0xE8, a_site, a_totalLen, a_stub);
+		}
+
+		[[nodiscard]] bool WriteJmp5WithNops(std::uintptr_t a_site, std::size_t a_totalLen, std::uintptr_t a_stub)
+		{
+			return WriteRel5WithNops(0xE9, a_site, a_totalLen, a_stub);
+		}
+
+		[[nodiscard]] std::uintptr_t EmitToTrampoline(const CodeBuf& a_buf)
+		{
+			auto* mem = REL::GetTrampoline().allocate(a_buf.bytes.size());
+			if (!mem) {
+				return 0;
+			}
+			std::memcpy(mem, a_buf.bytes.data(), a_buf.bytes.size());
+			return reinterpret_cast<std::uintptr_t>(mem);
+		}
+
+		bool InstallSmartCapCaptureHooks(std::uintptr_t a_base)
+		{
+			static constexpr std::uint8_t kExpBA2Commit[] = { 0xE8, 0x43, 0x8C, 0x43, 0x00 };  // call 0x1428FAF60
+			static constexpr std::uint8_t kExpBind1[]     = { 0xE8, 0x58, 0xF4, 0x10, 0x00 };  // call 0x142A087B0
+			static constexpr std::uint8_t kExpBind2[]     = { 0xE8, 0xA3, 0xF1, 0x10, 0x00 };  // call 0x142A087B0
+
+			const auto addrBA2   = a_base + kRvaBA2CommitCall;
+			const auto addrBind1 = a_base + kRvaBindTexCall1;
+			const auto addrBind2 = a_base + kRvaBindTexCall2;
+
+			if (!VerifyBytes(addrBA2, kExpBA2Commit) ||
+			    !VerifyBytes(addrBind1, kExpBind1) ||
+			    !VerifyBytes(addrBind2, kExpBind2)) {
+				REX::WARN("STQC: Starfield.exe signature mismatch for SmartCap capture hooks — falling back to uniform offset mode.");
+				return false;
+			}
+
+			{
+				std::unique_lock lock{ g_ba2MapMutex };
+				g_ba2MetaByTexId.reserve(16384);
+			}
+
+			auto& tramp   = REL::GetTrampoline();
+			const auto o0 = tramp.write_call<5>(addrBA2, &Hook_BA2Commit);
+			const auto o1 = tramp.write_call<5>(addrBind1, &Hook_BindTexDesc1);
+			const auto o2 = tramp.write_call<5>(addrBind2, &Hook_BindTexDesc2);
+
+			if (!o0 || !o1 || !o2) {
+				REX::ERROR("STQC: Failed to install SmartCap capture CALL5 hooks.");
+				return false;
+			}
+
+			g_origBA2Commit    = reinterpret_cast<BA2CommitFn>(o0);
+			g_origBindTexDesc1 = reinterpret_cast<BindTexDescFn>(o1);
+			g_origBindTexDesc2 = reinterpret_cast<BindTexDescFn>(o2);
+
+			REX::INFO("STQC: Installed v2.0 SmartCap capture hooks (BA2Commit @ 0x{:X}, BindTexDesc @ 0x{:X}).", o0, o1);
+			return true;
+		}
+
+		bool InstallBSResIdHook(std::uintptr_t a_base)
+		{
+			// Exact 13-byte prologue of BSResource::ID::GenerateFromPath (0x1427D7580):
+			//   push rbx; push rdi; push r12; push r13; push r15; sub rsp, 30h
+			static constexpr std::uint8_t kExpPrologue[] = {
+				0x40, 0x53,
+				0x57,
+				0x41, 0x54,
+				0x41, 0x55,
+				0x41, 0x57,
+				0x48, 0x83, 0xEC, 0x30
+			};
+
+			const auto addr = a_base + kRvaBSResIdGen;
+			if (!VerifyBytes(addr, kExpPrologue)) {
+				REX::WARN("STQC: Starfield.exe signature mismatch for BSResource::ID::GenerateFromPath — loose-file signage detection skipped (BA2 index still active).");
+				return false;
+			}
+
+			// 1. Original-call trampoline: 13 stolen bytes + JMP rel32 -> addr + 13
+			CodeBuf origBuf;
+			origBuf.bytes.insert(origBuf.bytes.end(), std::begin(kExpPrologue), std::end(kExpPrologue));
+			origBuf.emit({ 0xE9 });
+			const auto origJmpDispPos = origBuf.bytes.size();
+			origBuf.emitI32(0);
+
+			auto* origMem = REL::GetTrampoline().allocate(origBuf.bytes.size());
+			if (!origMem) {
+				REX::ERROR("STQC: Failed to allocate trampoline space for BSResIdGen orig stub.");
+				return false;
+			}
+			const auto pOrigStub = reinterpret_cast<std::uintptr_t>(origMem);
+			const auto relBack   = static_cast<std::intptr_t>(addr + sizeof(kExpPrologue)) -
+			                       static_cast<std::intptr_t>(pOrigStub + origJmpDispPos + 4);
+			if (relBack < INT32_MIN || relBack > INT32_MAX) {
+				REX::ERROR("STQC: BSResIdGen orig stub out of +-2GB range.");
+				return false;
+			}
+			const auto relBack32 = static_cast<std::int32_t>(relBack);
+			std::memcpy(origBuf.bytes.data() + origJmpDispPos, &relBack32, sizeof(relBack32));
+			std::memcpy(origMem, origBuf.bytes.data(), origBuf.bytes.size());
+
+			// 2. Entry redirect stub in trampoline: FF 25 00 00 00 00 <u64 &Hook_BSResIdGen>
+			CodeBuf entryBuf;
+			entryBuf.emit({ 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 });
+			entryBuf.emitU64(reinterpret_cast<std::uint64_t>(&Hook_BSResIdGen));
+			const auto pEntryStub = EmitToTrampoline(entryBuf);
+			if (!pEntryStub) {
+				REX::ERROR("STQC: Failed to allocate trampoline space for BSResIdGen entry stub.");
+				return false;
+			}
+
+			// Publish g_origBSResIdGen BEFORE patching entry so concurrent threads always see valid target
+			g_origBSResIdGen = reinterpret_cast<BSResIdGenFn>(pOrigStub);
+			if (!WriteJmp5WithNops(addr, sizeof(kExpPrologue), pEntryStub)) {
+				REX::ERROR("STQC: Failed to patch BSResource::ID::GenerateFromPath at 0x{:X}.", addr);
+				return false;
+			}
+
+			REX::INFO("STQC: Installed v2.0 Signage1K live path hook (BSResIdGen @ 0x{:X} -> stub 0x{:X}).", addr, pEntryStub);
+			return true;
+		}
+
+		bool InstallDegradeHooks(std::uintptr_t a_base)
+		{
+			// 1. Verify exact bytes of all 4 patch points BEFORE touching any memory.
+			static constexpr std::uint8_t kExpCalc1[] = {
+				0x0F, 0xB6, 0x47, 0x01,        // movzx eax, byte ptr [rdi+1]
+				0x66, 0x3B, 0xC1,              // cmp ax, cx
+				0x66, 0x0F, 0x43, 0xC1,        // cmovae ax, cx
+				0x0F, 0xB7, 0xF8               // movzx edi, ax
+			};
+			static constexpr std::uint8_t kExpCalc2ForceJmp[] = {
+				0xEB, 0x5C                     // jmp 0x142A489FE
+			};
+			static constexpr std::uint8_t kExpCalc2[] = {
+				0x42, 0x0F, 0xB6, 0x84, 0x82, 0x01, 0x03, 0x00, 0x00,  // movzx eax, byte ptr [rdx+r8*4+301h]
+				0x66, 0x3B, 0xC8,                                      // cmp cx, ax
+				0x66, 0x0F, 0x43, 0xC8,                                // cmovae cx, ax
+				0x0F, 0xB7, 0xC9                                       // movzx ecx, cx
+			};
+			static constexpr std::uint8_t kExpCalc2EarlyBreak[] = {
+				0x41, 0x3B, 0xCC,              // cmp ecx, r12d (r12d == 3)
+				0x7D, 0x3D                     // jge 0x142A48B15 (aborts UpgradeTextures loop!)
+			};
+			static constexpr std::uint8_t kExpCalc3[] = {
+				0x46, 0x0F, 0xB6, 0x8C, 0x82, 0x01, 0x03, 0x00, 0x00,  // movzx r9d, byte ptr [rdx+r8*4+301h]
+				0x66, 0x44, 0x3B, 0xC9,                                // cmp r9w, cx
+				0x41, 0x0F, 0xB7, 0xC1,                                // movzx eax, r9w
+				0x66, 0x0F, 0x43, 0xC1,                                // cmovae ax, cx
+				0x0F, 0xB7, 0xC8                                       // movzx ecx, ax
+			};
+
+			const auto addrCalc1           = a_base + kRvaCalc1Clamp;
+			const auto addrCalc2ForceJmp   = a_base + kRvaCalc2ForceJmp;
+			const auto addrCalc2           = a_base + kRvaCalc2Clamp;
+			const auto addrCalc2EarlyBreak = a_base + kRvaCalc2EarlyBreak;
+			const auto addrCalc3           = a_base + kRvaCalc3Clamp;
+
+			if (!VerifyBytes(addrCalc1, kExpCalc1) ||
+			    !VerifyBytes(addrCalc2ForceJmp, kExpCalc2ForceJmp) ||
+			    !VerifyBytes(addrCalc2, kExpCalc2) ||
+			    !VerifyBytes(addrCalc2EarlyBreak, kExpCalc2EarlyBreak) ||
+			    !VerifyBytes(addrCalc3, kExpCalc3)) {
+				REX::WARN("STQC: Starfield.exe signature mismatch for DegradeLevel_Calc1/2/3 — skipping native degrade hooks (fallback INI mode).");
+				return false;
+			}
+
+			const auto helperAddr = reinterpret_cast<std::uint64_t>(&ComputeSmartDegrade);
+
+			// --- Stub 1 (DegradeLevel_Calc1): edi = ComputeSmartDegrade([caller_rsp+0x68], cx, [rdi+1]) ---
+			// Stack: call pushes 8; 5 pushes = +0x28; sub rsp, 0x20 -> total +0x50 -> handle at [rsp+0xB8], 16-byte aligned!
+			CodeBuf stub1;
+			stub1.emit({ 0x52 });                                            // push rdx (live currentDegrade)
+			stub1.emit({ 0x41, 0x50 });                                      // push r8
+			stub1.emit({ 0x41, 0x51 });                                      // push r9
+			stub1.emit({ 0x41, 0x52 });                                      // push r10
+			stub1.emit({ 0x41, 0x53 });                                      // push r11
+			stub1.emit({ 0x48, 0x83, 0xEC, 0x20 });                          // sub rsp, 20h
+			stub1.emit({ 0x44, 0x0F, 0xB6, 0x47, 0x01 });                    // movzx r8d, byte ptr [rdi+1]
+			stub1.emit({ 0x0F, 0xB7, 0xD1 });                                // movzx edx, cx
+			stub1.emit({ 0x8B, 0x8C, 0x24, 0xB8, 0x00, 0x00, 0x00 });        // mov ecx, dword ptr [rsp+0B8h]
+			stub1.emit({ 0x48, 0xB8 });                                      // movabs rax, &ComputeSmartDegrade
+			stub1.emitU64(helperAddr);
+			stub1.emit({ 0xFF, 0xD0 });                                      // call rax
+			stub1.emit({ 0x89, 0xC7 });                                      // mov edi, eax
+			stub1.emit({ 0x48, 0x83, 0xC4, 0x20 });                          // add rsp, 20h
+			stub1.emit({ 0x41, 0x5B });                                      // pop r11
+			stub1.emit({ 0x41, 0x5A });                                      // pop r10
+			stub1.emit({ 0x41, 0x59 });                                      // pop r9
+			stub1.emit({ 0x41, 0x58 });                                      // pop r8
+			stub1.emit({ 0x5A });                                            // pop rdx
+			stub1.emit({ 0xC3 });                                            // ret
+
+			// --- Stub 2 (DegradeLevel_Calc2): ecx = ComputeSmartDegrade([r10], cx, [rdx+r8*4+301h]) ---
+			CodeBuf stub2;
+			stub2.emit({ 0x52 });                                                        // push rdx
+			stub2.emit({ 0x41, 0x50 });                                                  // push r8
+			stub2.emit({ 0x41, 0x51 });                                                  // push r9
+			stub2.emit({ 0x41, 0x52 });                                                  // push r10
+			stub2.emit({ 0x41, 0x53 });                                                  // push r11
+			stub2.emit({ 0x48, 0x83, 0xEC, 0x20 });                                      // sub rsp, 20h
+			stub2.emit({ 0x46, 0x0F, 0xB6, 0x84, 0x82, 0x01, 0x03, 0x00, 0x00 });        // movzx r8d, byte ptr [rdx+r8*4+301h]
+			stub2.emit({ 0x0F, 0xB7, 0xD1 });                                            // movzx edx, cx
+			stub2.emit({ 0x41, 0x8B, 0x0A });                                            // mov ecx, dword ptr [r10]
+			stub2.emit({ 0x48, 0xB8 });                                                  // movabs rax, &ComputeSmartDegrade
+			stub2.emitU64(helperAddr);
+			stub2.emit({ 0xFF, 0xD0 });                                                  // call rax
+			stub2.emit({ 0x89, 0xC1 });                                                  // mov ecx, eax
+			stub2.emit({ 0x48, 0x83, 0xC4, 0x20 });                                      // add rsp, 20h
+			stub2.emit({ 0x41, 0x5B });                                                  // pop r11
+			stub2.emit({ 0x41, 0x5A });                                                  // pop r10
+			stub2.emit({ 0x41, 0x59 });                                                  // pop r9
+			stub2.emit({ 0x41, 0x58 });                                                  // pop r8
+			stub2.emit({ 0x5A });                                                        // pop rdx
+			stub2.emit({ 0xC3 });                                                        // ret
+
+			// --- Stub 3 (DegradeLevel_Calc3): r9d = maxDeg; ecx = ComputeSmartDegrade((r9d<<6)|r8d, cx, maxDeg) ---
+			CodeBuf stub3;
+			stub3.emit({ 0x52 });                                                        // push rdx
+			stub3.emit({ 0x41, 0x50 });                                                  // push r8
+			stub3.emit({ 0x41, 0x52 });                                                  // push r10
+			stub3.emit({ 0x41, 0x53 });                                                  // push r11
+			stub3.emit({ 0x48, 0x83, 0xEC, 0x28 });                                      // sub rsp, 28h (4 pushes+call+0x28 = 80 -> 16-aligned!)
+			stub3.emit({ 0x41, 0xC1, 0xE1, 0x06 });                                      // shl r9d, 6
+			stub3.emit({ 0x45, 0x09, 0xC1 });                                            // or r9d, r8d  -> r9d = handle
+			stub3.emit({ 0x46, 0x0F, 0xB6, 0x84, 0x82, 0x01, 0x03, 0x00, 0x00 });        // movzx r8d, byte ptr [rdx+r8*4+301h]
+			stub3.emit({ 0x44, 0x89, 0x44, 0x24, 0x20 });                                // mov dword ptr [rsp+20h], r8d (save maxDeg)
+			stub3.emit({ 0x0F, 0xB7, 0xD1 });                                            // movzx edx, cx
+			stub3.emit({ 0x44, 0x89, 0xC9 });                                            // mov ecx, r9d
+			stub3.emit({ 0x48, 0xB8 });                                                  // movabs rax, &ComputeSmartDegrade
+			stub3.emitU64(helperAddr);
+			stub3.emit({ 0xFF, 0xD0 });                                                  // call rax
+			stub3.emit({ 0x89, 0xC1 });                                                  // mov ecx, eax
+			stub3.emit({ 0x44, 0x8B, 0x4C, 0x24, 0x20 });                                // mov r9d, dword ptr [rsp+20h] (restore maxDeg)
+			stub3.emit({ 0x48, 0x83, 0xC4, 0x28 });                                      // add rsp, 28h
+			stub3.emit({ 0x41, 0x5B });                                                  // pop r11
+			stub3.emit({ 0x41, 0x5A });                                                  // pop r10
+			stub3.emit({ 0x41, 0x58 });                                                  // pop r8
+			stub3.emit({ 0x5A });                                                        // pop rdx
+			stub3.emit({ 0xC3 });                                                        // ret
+
+			const auto pStub1 = EmitToTrampoline(stub1);
+			const auto pStub2 = EmitToTrampoline(stub2);
+			const auto pStub3 = EmitToTrampoline(stub3);
+			if (!pStub1 || !pStub2 || !pStub3) {
+				REX::ERROR("STQC: Failed to allocate trampoline space for DegradeLevel stubs.");
+				return false;
+			}
+
+			// Route bIgnoreGPUBudget force-mip0 jump (0x142A489A0) through 0x142A489EB too
+			// so user presets remain strictly respected even if Ignore Limit is enabled.
+			static constexpr std::uint8_t kPatchedForceJmp[] = { 0xEB, 0x49 };
+			// CRITICAL for SmartCap + Signage1K:
+			// Neutralize vanilla's monotonic early-break (0x142A48AD6: jge 0x142A48B15 when desired >= 3).
+			// With SmartCap, a large 4K wall capped to desired=3 precedes smaller 1K signage/kiosks
+			// (desired=0/1) in the screenSize-sorted list; breaking on the first desired>=3 starved
+			// every smaller and protected texture behind it!
+			static constexpr std::uint8_t kNop2[] = { 0x90, 0x90 };
+
+			const bool ok1 = WriteCall5WithNops(addrCalc1, sizeof(kExpCalc1), pStub1);
+			const bool ok2 = WriteCall5WithNops(addrCalc2, sizeof(kExpCalc2), pStub2);
+			const bool ok3 = WriteCall5WithNops(addrCalc3, sizeof(kExpCalc3), pStub3);
+			const bool ok4 = REL::WriteSafe(addrCalc2ForceJmp, std::span<const std::uint8_t>{ kPatchedForceJmp });
+			const bool ok5 = REL::WriteSafe(addrCalc2EarlyBreak + 3, std::span<const std::uint8_t>{ kNop2 });
+
+			if (!ok1 || !ok2 || !ok3 || !ok4 || !ok5) {
+				REX::ERROR("STQC: Failed to write one or more DegradeLevel patches (ok={}/{}/{}/{}/{}).", ok1, ok2, ok3, ok4, ok5);
+				return false;
+			}
+
+			REX::INFO("STQC: Installed v2.0 SmartCap DegradeLevel_Calc1/2/3 + NoEarlyBreak hooks (stubs @ 0x{:X}, 0x{:X}, 0x{:X}).",
+				pStub1, pStub2, pStub3);
+			return true;
+		}
+
+		// -------------------------------------------------------------------------
+		// Surgical Menu Texture Decay Fix (0x142A481AD in SortLODs texture callback)
+		//
+		// Root cause of Starfield's 1 FPS menu bug:
+		//   Bethesda's mesh sort callback (0x142A4CB40) checks LODState->bMenuOpen (+0x38C3)
+		//   and skips decaying lastSeenIter < currentIter while a menu is open.
+		//   Bethesda omitted that exact check from the texture sort callback (0x142A48160),
+		//   so opening Pause/Data/Inventory/Starmap/Container menus decays every world texture
+		//   to screenSize = 0.0f -> mass DegradeTextures -> D3D12MA double allocation + GPU
+		//   fence free delay -> VRAM spike -> WDDM PCIe paging (1 FPS) + re-upload storm on close.
+		//
+		// Fix:
+		//   Restore the missing bMenuOpen (+0x38C3) check (plus STQC's short post-close cooldown
+		//   flag so the first 1-3 frames after closing a menu finish their GPU readback) without
+		//   pausing ScreenSizeBasedLOD — so 3D menu previews (spacesuits, planets, weapons) still
+		//   upgrade to full 4K while world textures preserve their pre-menu priority.
+		// -------------------------------------------------------------------------
+		bool InstallMenuDecayFixHook(std::uintptr_t a_base)
+		{
+			// 1. Verify CheckBudget::Tick writes bMenuOpen at LODState+0x38C3
+			static constexpr std::uint8_t kExpCheckBudgetMenu[] = {
+				0x41, 0x8B, 0x80, 0xCC, 0x38, 0x00, 0x00,        // mov eax, dword ptr [r8+38CCh]
+				0x85, 0xC0,                                      // test eax, eax
+				0x90,                                            // nop
+				0x0F, 0x95, 0xC0,                                // setne al
+				0x49, 0x83, 0xB8, 0xA0, 0x38, 0x00, 0x00, 0x00,  // cmp qword ptr [r8+38A0h], 0
+				0x41, 0x88, 0x80, 0xC3, 0x38, 0x00, 0x00         // mov byte ptr [r8+38C3h], al
+			};
+
+			// 2. Verify SortLODs texture callback at 0x142A481AD..0x142A481CC (32 bytes)
+			static constexpr std::uint8_t kExpSortTexDecay[] = {
+				0x8B, 0x41, 0x08,                    // +0x00: mov eax, dword ptr [rcx+8]
+				0x41, 0x39, 0x42, 0x04,              // +0x03: cmp dword ptr [r10+4], eax
+				0x72, 0x14,                          // +0x07: jb  0x142A481CA
+				0xC5, 0xF8, 0x2F, 0xCE,              // +0x09: vcomiss xmm1, xmm6
+				0x76, 0x0E,                          // +0x0D: jbe 0x142A481CA
+				0xC4, 0xC1, 0x7A, 0x10, 0x42, 0x08,  // +0x0F: vmovss xmm0, dword ptr [r10+8]
+				0xC5, 0xFA, 0x5E, 0xC9,              // +0x15: vdivss xmm1, xmm0, xmm1
+				0xC5, 0xF2, 0x5F, 0xF6,              // +0x19: vmaxss xmm6, xmm1, xmm6
+				0x48, 0x8B, 0x09                     // +0x1D: mov rcx, qword ptr [rcx]
+			};
+
+			const auto addrCheckBudget = a_base + kRvaCheckBudgetMenu;
+			const auto addrPatch       = a_base + kRvaSortTexDecay;
+
+			if (!VerifyBytes(addrCheckBudget, kExpCheckBudgetMenu) ||
+			    !VerifyBytes(addrPatch, kExpSortTexDecay)) {
+				REX::WARN("STQC: Starfield.exe signature mismatch for surgical MenuDecayFix (0x142A481AD) — falling back to legacy PauseMenu pause.");
+				return false;
+			}
+
+			const auto addrContinueValid = addrPatch + 0x09;  // 0x142A481B6: vcomiss xmm1, xmm6
+			const auto addrDecayZero     = addrPatch + 0x1D;  // 0x142A481CA: mov rcx, qword ptr [rcx]
+
+			// Pure x86-64 inline stub — touches ONLY rax (dead on all exits), zero stack use, lock-free fast path.
+			CodeBuf stub;
+
+			// Fast path: texture seen this iteration (lastSeenIter >= currentIter) -> jump straight to vcomiss
+			stub.emit({ 0x8B, 0x41, 0x08 });                                            // mov eax, dword ptr [rcx+8]
+			stub.emit({ 0x41, 0x39, 0x42, 0x04 });                                      // cmp dword ptr [r10+4], eax
+			const auto jaeContinuePos = stub.emitRel8Branch(0x73);                      // jae lblContinue
+
+			// Feature gate: g_surgicalDecayEnabled != 0?
+			stub.emit({ 0x48, 0xB8 });                                                  // movabs rax, &g_surgicalDecayEnabled
+			stub.emitU64(reinterpret_cast<std::uint64_t>(&g_surgicalDecayEnabled));
+			stub.emit({ 0x80, 0x38, 0x00 });                                            // cmp byte ptr [rax], 0
+			const auto jeDisabledDecayPos = stub.emitRel8Branch(0x74);                  // je lblDecay
+
+			// Check 1: Bethesda's LODState->bMenuOpen (byte ptr [[rcx] + 0x38C3]) != 0?
+			stub.emit({ 0x48, 0x8B, 0x01 });                                            // mov rax, qword ptr [rcx]
+			stub.emit({ 0x48, 0x85, 0xC0 });                                            // test rax, rax
+			const auto jeNullCheckStqcPos = stub.emitRel8Branch(0x74);                  // je lblCheckStqc
+			stub.emit({ 0x80, 0xB8, 0xC3, 0x38, 0x00, 0x00, 0x00 });                    // cmp byte ptr [rax+38C3h], 0
+			const auto jnePreservePos = stub.emitRel8Branch(0x75);                      // jne lblPreserve
+
+			// Check 2: STQC's menu / post-close GPU readback cooldown flag != 0?
+			const auto lblCheckStqc = stub.bytes.size();
+			stub.emit({ 0x48, 0xB8 });                                                  // movabs rax, &g_menuDecayCooldownFlag
+			stub.emitU64(reinterpret_cast<std::uint64_t>(&g_menuDecayCooldownFlag));
+			stub.emit({ 0x80, 0x38, 0x00 });                                            // cmp byte ptr [rax], 0
+			const auto jeNoCooldownDecayPos = stub.emitRel8Branch(0x74);                // je lblDecay
+
+			// Preserved path: increment atomic diagnostic counter and continue to vcomiss xmm1, xmm6
+			const auto lblPreserve = stub.bytes.size();
+			stub.emit({ 0x48, 0xB8 });                                                  // movabs rax, &g_menuDecayPreservedCount
+			stub.emitU64(reinterpret_cast<std::uint64_t>(&g_menuDecayPreservedCount));
+			stub.emit({ 0xF0, 0x48, 0xFF, 0x00 });                                      // lock inc qword ptr [rax]
+
+			// lblContinue: jmp rel32 -> addrContinueValid (0x142A481B6)
+			const auto lblContinue = stub.bytes.size();
+			stub.emit({ 0xE9 });
+			const auto jmpContinueDispPos = stub.bytes.size();
+			stub.emitI32(0);
+
+			// lblDecay: jmp rel32 -> addrDecayZero (0x142A481CA)
+			const auto lblDecay = stub.bytes.size();
+			stub.emit({ 0xE9 });
+			const auto jmpDecayDispPos = stub.bytes.size();
+			stub.emitI32(0);
+
+			// Patch all internal short branches
+			if (!stub.patchRel8(jaeContinuePos, lblContinue) ||
+			    !stub.patchRel8(jeDisabledDecayPos, lblDecay) ||
+			    !stub.patchRel8(jeNullCheckStqcPos, lblCheckStqc) ||
+			    !stub.patchRel8(jnePreservePos, lblPreserve) ||
+			    !stub.patchRel8(jeNoCooldownDecayPos, lblDecay)) {
+				REX::ERROR("STQC: Internal branch overflow building MenuDecayFix stub.");
+				return false;
+			}
+
+			// Allocate trampoline memory first so we know pStub for the two outbound rel32 JMPs
+			auto* mem = REL::GetTrampoline().allocate(stub.bytes.size());
+			if (!mem) {
+				REX::ERROR("STQC: Failed to allocate trampoline space for MenuDecayFix stub.");
+				return false;
+			}
+			const auto pStub = reinterpret_cast<std::uintptr_t>(mem);
+
+			const auto relContinue = static_cast<std::intptr_t>(addrContinueValid) - static_cast<std::intptr_t>(pStub + jmpContinueDispPos + 4);
+			const auto relDecay    = static_cast<std::intptr_t>(addrDecayZero) - static_cast<std::intptr_t>(pStub + jmpDecayDispPos + 4);
+			if (relContinue < INT32_MIN || relContinue > INT32_MAX ||
+			    relDecay < INT32_MIN || relDecay > INT32_MAX) {
+				REX::ERROR("STQC: MenuDecayFix stub out of +-2GB range (stub=0x{:X}, target=0x{:X}).", pStub, addrPatch);
+				return false;
+			}
+
+			const auto relContinue32 = static_cast<std::int32_t>(relContinue);
+			const auto relDecay32    = static_cast<std::int32_t>(relDecay);
+			std::memcpy(stub.bytes.data() + jmpContinueDispPos, &relContinue32, sizeof(relContinue32));
+			std::memcpy(stub.bytes.data() + jmpDecayDispPos, &relDecay32, sizeof(relDecay32));
+			std::memcpy(mem, stub.bytes.data(), stub.bytes.size());
+
+			// Overwrite the 9-byte lastSeenIter check (0x142A481AD..0x142A481B5) with JMP5 + 4 NOPs
+			if (!WriteJmp5WithNops(addrPatch, 9, pStub)) {
+				REX::ERROR("STQC: Failed to write MenuDecayFix JMP5 patch at 0x{:X}.", addrPatch);
+				return false;
+			}
+
+			REX::INFO("STQC: Installed v2.0 surgical MenuDecayFix hook on SortLODs texture callback (0x{:X} -> stub 0x{:X}, {} bytes).",
+				addrPatch, pStub, stub.bytes.size());
+			return true;
+		}
+
+		bool BindPendingEvictGuard(std::uintptr_t a_base)
+		{
+			// Verify exact CheckBudget::Tick instructions referencing RenderCore (0x1461FAC30) and
+			// pendingEvictionBytes (0x145FC2D20) before binding pointers.
+			static constexpr std::uint8_t kExpCoreLoad[] = {
+				0x48, 0x8B, 0x05, 0x4F, 0x2F, 0x7B, 0x03  // mov rax, qword ptr [0x1461FAC30]
+			};
+			static constexpr std::uint8_t kExpPendingCheck[] = {
+				0x49, 0x8B, 0x42, 0x10,                    // mov rax, qword ptr [r10+10h]
+				0x49, 0x2B, 0x42, 0x08,                    // sub rax, qword ptr [r10+8]
+				0x48, 0x8B, 0x0D, 0xFC, 0xAF, 0x57, 0x03,  // mov rcx, qword ptr [0x145FC2D20]
+				0x90,                                      // nop
+				0x48, 0x3B, 0xC1,                          // cmp rax, rcx
+				0x0F, 0x86, 0x68, 0x01, 0x00, 0x00         // jbe 0x142A47E96
+			};
+
+			if (!VerifyBytes(a_base + kRvaCheckBudgetCore, kExpCoreLoad) ||
+			    !VerifyBytes(a_base + kRvaCheckBudgetPending, kExpPendingCheck)) {
+				REX::WARN("STQC: Starfield.exe signature mismatch for pendingEvictionBytes guard — skipping.");
+				return false;
+			}
+
+			g_pendingEvictPtr = reinterpret_cast<volatile long long*>(a_base + kRvaPendingEvictBytes);
+			g_renderCorePtr   = reinterpret_cast<const std::uint8_t* const*>(a_base + kRvaRenderCore);
+			REX::INFO(
+				"STQC: Bound v2.1.2 EvictionGuard (pendingEvict @ 0x{:X}, renderCore @ 0x{:X}).",
+				a_base + kRvaPendingEvictBytes,
+				a_base + kRvaRenderCore);
+			return true;
+		}
+
+		bool BindDisplaySettingCallback(std::uintptr_t a_base)
+		{
+			// Exact 24-byte prologue of Starfield's Display/Upscaler/FG OnSettingChanged callback (0x14083CF60):
+			//   mov rax, rsp; push rbp; sub rsp, 100h; cmp qword ptr [0x145FB08E8], 0; mov rbp, rcx; je ...
+			static constexpr std::uint8_t kExpCallback[] = {
+				0x48, 0x8B, 0xC4,
+				0x55,
+				0x48, 0x81, 0xEC, 0x00, 0x01, 0x00, 0x00,
+				0x48, 0x83, 0x3D, 0x75, 0x39, 0x77, 0x05, 0x00,
+				0x48, 0x8B, 0xE9,
+				0x0F, 0x84
+			};
+
+			const auto addr = a_base + kRvaOnDisplaySettingChanged;
+			if (!VerifyBytes(addr, kExpCallback)) {
+				REX::WARN("STQC: Starfield.exe signature mismatch for DisplaySettingSync callback (0x{:X}) — Purge will fall back to raw INI writes.", addr);
+				return false;
+			}
+
+			g_onDisplaySettingChanged = reinterpret_cast<OnDisplaySettingChangedFn>(addr);
+			REX::INFO("STQC: Bound v3.1.1 DisplaySettingSync callback @ 0x{:X} (enables live FG/SwapChain teardown during Purge).", addr);
+			return true;
+		}
+
+		bool InstallRenderThreadPurgeHook(std::uintptr_t a_base)
+		{
+			// Verify all 8 Starfield.exe v1.16.244 signatures BEFORE patching or binding any pointer.
+			static constexpr std::uint8_t kExpEndOfFrameCtx[] = {
+				0x48, 0x8D, 0x4D, 0xEF,              // lea rcx, [rbp-11h]
+				0xE8, 0xBB, 0xF9, 0xFF, 0xFF,        // call 0x1429110C0
+				0x90                                 // nop
+			};
+			static constexpr std::uint8_t kExpInvalidateRG[] = {
+				0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x4C, 0x8B,
+				0x15, 0xBB, 0xCF, 0xFE, 0x02, 0xB8, 0xFF, 0xFF
+			};
+			static constexpr std::uint8_t kExpRGPoolPurge[] = {
+				0x48, 0x89, 0x4C, 0x24, 0x08, 0x55, 0x53, 0x56,
+				0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41
+			};
+			static constexpr std::uint8_t kExpFlushQueues[] = {
+				0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x4C,
+				0x24, 0x08, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41
+			};
+			static constexpr std::uint8_t kExpDeferredProc[] = {
+				0x48, 0x89, 0x5C, 0x24, 0x08,
+				0x48, 0x89, 0x74, 0x24, 0x10,
+				0x48, 0x89, 0x7C, 0x24, 0x18,
+				0x41, 0x56,
+				0x48, 0x83, 0xEC, 0x70
+			};
+			static constexpr std::uint8_t kExpBlockSetPrio[] = {
+				0x48, 0x89, 0x54, 0x24, 0x10, 0x55, 0x53, 0x56,
+				0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41
+			};
+			static constexpr std::uint8_t kExpBlockRelease[] = {
+				0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C,
+				0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57
+			};
+			static constexpr std::uint8_t kExpSpinAcquire[] = {
+				0x48, 0x89, 0x5C, 0x24, 0x08, 0x89, 0x54, 0x24,
+				0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B
+			};
+
+			const auto addrEndCtx      = a_base + kRvaEndOfFrameTrimCtx;
+			const auto addrEndCall     = a_base + kRvaEndOfFrameTrimCall;
+			const auto addrInvRG       = a_base + kRvaInvalidateRenderGraphs;
+			const auto addrRGPurge     = a_base + kRvaRGPoolPurgeAll;
+			const auto addrFlushQ      = a_base + kRvaFlushGpuQueues;
+			const auto addrDefProc     = a_base + kRvaDeferredReleaseProcess;
+			const auto addrSetPrio     = a_base + kRvaBlockSetResidencyPrio;
+			const auto addrRelEmpty    = a_base + kRvaBlockReleaseEmptySlabs;
+			const auto addrSpinAcquire = a_base + kRvaSpinlockAcquire;
+
+			if (!g_renderCorePtr ||
+			    !VerifyBytes(addrEndCtx, kExpEndOfFrameCtx) ||
+			    !VerifyBytes(addrInvRG, kExpInvalidateRG) ||
+			    !VerifyBytes(addrRGPurge, kExpRGPoolPurge) ||
+			    !VerifyBytes(addrFlushQ, kExpFlushQueues) ||
+			    !VerifyBytes(addrDefProc, kExpDeferredProc) ||
+			    !VerifyBytes(addrSetPrio, kExpBlockSetPrio) ||
+			    !VerifyBytes(addrRelEmpty, kExpBlockRelease) ||
+			    !VerifyBytes(addrSpinAcquire, kExpSpinAcquire)) {
+				REX::WARN("STQC: Starfield.exe signature mismatch for v3.1.2 Render-Thread Deep Purge hook — falling back to bAlwaysRecompile mode.");
+				return false;
+			}
+
+			// Dynamically resolve WakeByAddressSingle (zero static synchronization.lib IAT entry)
+			HMODULE hKb = GetModuleHandleW(L"kernelbase.dll");
+			if (!hKb) {
+				hKb = LoadLibraryW(L"api-ms-win-core-synch-l1-2-0.dll");
+			}
+			if (hKb) {
+				g_wakeByAddressSingle = reinterpret_cast<WakeByAddressSingleFn>(GetProcAddress(hKb, "WakeByAddressSingle"));
+			}
+
+			g_invalidateRenderGraphs = reinterpret_cast<InvalidateRenderGraphFn>(addrInvRG);
+			g_rgPoolPurgeAll         = reinterpret_cast<RGPoolPurgeAllFn>(addrRGPurge);
+			g_flushGpuQueues         = reinterpret_cast<FlushGpuQueuesFn>(addrFlushQ);
+			g_deferredReleaseProcess = reinterpret_cast<DeferredReleaseProcFn>(addrDefProc);
+			g_blockSetResPrio        = reinterpret_cast<BlockSetResPrioFn>(addrSetPrio);
+			g_blockReleaseEmpty      = reinterpret_cast<BlockReleaseEmptyFn>(addrRelEmpty);
+			g_spinlockAcquire        = reinterpret_cast<SpinlockAcquireFn>(addrSpinAcquire);
+
+			const auto origTarget = REL::GetTrampoline().write_call<5>(addrEndCall, &Hook_EndOfFrameTrim);
+			if (!origTarget) {
+				REX::ERROR("STQC: Failed to install v3.1.2 Render-Thread EndOfFrame CALL5 hook.");
+				return false;
+			}
+
+			g_origEndOfFrameTrim = reinterpret_cast<EndOfFrameTrimFn>(origTarget);
+			REX::INFO(
+				"STQC: Installed v3.1.2 Render-Thread Deep VRAM Purge & WDDM Residency hook (EndOfFrameTrim @ 0x{:X}, RGPoolPurge @ 0x{:X}, FlushQueues @ 0x{:X}, wake={}).",
+				origTarget,
+				addrRGPurge,
+				addrFlushQ,
+				g_wakeByAddressSingle != nullptr);
+			return true;
+		}
+
+		bool InstallMenuLagFixHook(std::uintptr_t a_base)
+		{
+			static constexpr std::uint8_t kExpThunk[] = {
+				0x48, 0x83, 0xC1, 0x10,        // add rcx, 10h
+				0xE9, 0x87, 0xF8, 0xFF, 0xFF   // jmp 0x142A4BAE0
+			};
+
+			const auto addrThunk    = a_base + kRvaTickThunk;
+			const auto addrThunkJmp = a_base + kRvaTickThunkJmp;
+
+			if (!VerifyBytes(addrThunk, kExpThunk)) {
+				REX::WARN("STQC: Starfield.exe signature mismatch for ScreenSizeBasedLOD::Tick — skipping Menu Lag Fix hook.");
+				return false;
+			}
+
+			const auto origTarget = REL::GetTrampoline().write_jmp<5>(addrThunkJmp, &Hook_ScreenSizeBasedLOD_Tick);
+			if (!origTarget) {
+				REX::ERROR("STQC: Failed to install ScreenSizeBasedLOD::Tick JMP5 hook.");
+				return false;
+			}
+
+			g_origScreenSizeTick = reinterpret_cast<ScreenSizeTickFn>(origTarget);
+			REX::INFO("STQC: Installed MenuLagFix/Watchdog hook on ScreenSizeBasedLOD::Tick (orig @ 0x{:X}).", origTarget);
+			return true;
+		}
+
+		// =========================================================================
+		// Diagnostic Freeze Stack-Sampler (only active when bFreezeStackSampler=1)
+		// Captures Module+RVA call stacks of Main/Tick/Hot CPU threads + RAM/Commit
+		// and PageFault deltas whenever active gameplay stalls >= 1.15s.
+		// =========================================================================
+		std::size_t UnwindContextFramesNoAlloc(
+			CONTEXT        a_ctx,
+			std::uint64_t* a_outFrames,
+			std::size_t    a_maxFrames) noexcept
+		{
+			std::size_t count = 0;
+			__try {
+				while (count < a_maxFrames && a_ctx.Rip != 0) {
+					a_outFrames[count++] = a_ctx.Rip;
+					DWORD64           imageBase = 0;
+					PRUNTIME_FUNCTION fn        = RtlLookupFunctionEntry(a_ctx.Rip, &imageBase, nullptr);
+					if (!fn) {
+						if (a_ctx.Rsp < 0x10000ULL || (a_ctx.Rsp & 7ULL) != 0) {
+							break;
+						}
+						const std::uint64_t retAddr = *reinterpret_cast<const std::uint64_t*>(a_ctx.Rsp);
+						a_ctx.Rip                   = retAddr;
+						a_ctx.Rsp += 8;
+					} else {
+						PVOID   handlerData = nullptr;
+						DWORD64 establisher = 0;
+						RtlVirtualUnwind(
+							UNW_FLAG_NHANDLER,
+							imageBase,
+							a_ctx.Rip,
+							fn,
+							&a_ctx,
+							&handlerData,
+							&establisher,
+							nullptr);
+					}
+				}
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				// Stop cleanly if stack page was unreadable
+			}
+			return count;
+		}
+
+		std::size_t CaptureRemoteThreadStack(
+			DWORD          a_tid,
+			std::uint64_t* a_outFrames,
+			std::size_t    a_maxFrames) noexcept
+		{
+			if (a_tid == 0 || a_tid == GetCurrentThreadId() || !a_outFrames || a_maxFrames == 0) {
+				return 0;
+			}
+			HANDLE hThread = OpenThread(
+				THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION,
+				FALSE,
+				a_tid);
+			if (!hThread) {
+				return 0;
+			}
+
+			std::size_t count = 0;
+			if (SuspendThread(hThread) != static_cast<DWORD>(-1)) {
+				CONTEXT ctx{};
+				ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+				if (GetThreadContext(hThread, &ctx)) {
+					count = UnwindContextFramesNoAlloc(ctx, a_outFrames, a_maxFrames);
+				}
+				ResumeThread(hThread);
+			}
+			CloseHandle(hThread);
+			return count;
+		}
+
+		[[nodiscard]] std::string FormatAddrModuleRva(std::uint64_t a_addr)
+		{
+			HMODULE hMod = nullptr;
+			if (GetModuleHandleExA(
+					GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+					reinterpret_cast<LPCSTR>(static_cast<std::uintptr_t>(a_addr)),
+					&hMod) &&
+			    hMod) {
+				char modPath[MAX_PATH]{};
+				const DWORD len = GetModuleFileNameA(hMod, modPath, MAX_PATH);
+				const char* baseName = "unknown";
+				if (len > 0 && len < MAX_PATH) {
+					baseName = modPath;
+					for (const char* p = modPath; *p; ++p) {
+						if (*p == '\\' || *p == '/') {
+							baseName = p + 1;
+						}
+					}
+				}
+				const auto rva = a_addr - reinterpret_cast<std::uintptr_t>(hMod);
+				return std::format("{}+0x{:08X}", baseName, rva);
+			}
+			return std::format("0x{:016X}", a_addr);
+		}
+
+		struct ThreadCpuSample
+		{
+			DWORD         tid{ 0 };
+			std::uint64_t kernel100ns{ 0 };
+			std::uint64_t user100ns{ 0 };
+		};
+
+		[[nodiscard]] std::uint64_t FileTimeToU64(const FILETIME& a_ft) noexcept
+		{
+			return (static_cast<std::uint64_t>(a_ft.dwHighDateTime) << 32) |
+			       static_cast<std::uint64_t>(a_ft.dwLowDateTime);
+		}
+
+		[[nodiscard]] std::unordered_map<DWORD, ThreadCpuSample> SnapshotProcessThreadCpu(DWORD a_selfTid)
+		{
+			std::unordered_map<DWORD, ThreadCpuSample> out;
+			const DWORD pid = GetCurrentProcessId();
+			HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+			if (snap == INVALID_HANDLE_VALUE) {
+				return out;
+			}
+			THREADENTRY32 te{};
+			te.dwSize = sizeof(te);
+			if (Thread32First(snap, &te)) {
+				do {
+					if (te.th32OwnerProcessID == pid && te.th32ThreadID != a_selfTid) {
+						HANDLE ht = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, te.th32ThreadID);
+						if (ht) {
+							FILETIME ct{}, et{}, kt{}, ut{};
+							if (GetThreadTimes(ht, &ct, &et, &kt, &ut)) {
+								out.emplace(te.th32ThreadID, ThreadCpuSample{
+									te.th32ThreadID,
+									FileTimeToU64(kt),
+									FileTimeToU64(ut) });
+							}
+							CloseHandle(ht);
+						}
+					}
+				} while (Thread32Next(snap, &te));
+			}
+			CloseHandle(snap);
+			return out;
+		}
+
+		struct ProcMemSnapshot
+		{
+			std::uint64_t workingSetMB{ 0 };
+			std::uint64_t privateMB{ 0 };
+			std::uint64_t pageFaults{ 0 };
+			std::uint64_t sysCommitMB{ 0 };
+			std::uint64_t sysCommitLimitMB{ 0 };
+			std::uint64_t availPhysMB{ 0 };
+		};
+
+		[[nodiscard]] ProcMemSnapshot QueryProcMemSnapshot() noexcept
+		{
+			ProcMemSnapshot s{};
+			PROCESS_MEMORY_COUNTERS_EX pmc{};
+			pmc.cb = sizeof(pmc);
+			if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
+				s.workingSetMB = pmc.WorkingSetSize / (1024ULL * 1024ULL);
+				s.privateMB    = pmc.PrivateUsage / (1024ULL * 1024ULL);
+				s.pageFaults   = pmc.PageFaultCount;
+			}
+			MEMORYSTATUSEX ms{};
+			ms.dwLength = sizeof(ms);
+			if (GlobalMemoryStatusEx(&ms)) {
+				s.availPhysMB      = ms.ullAvailPhys / (1024ULL * 1024ULL);
+				s.sysCommitLimitMB = ms.ullTotalPageFile / (1024ULL * 1024ULL);
+				s.sysCommitMB      = (ms.ullTotalPageFile - ms.ullAvailPageFile) / (1024ULL * 1024ULL);
+			}
+			return s;
+		}
+
+		struct SampledThreadTarget
+		{
+			DWORD       tid{ 0 };
+			const char* role{ "HOT" };
+			double      userMs{ 0.0 };
+			double      kernelMs{ 0.0 };
+		};
+
+		void LogSampledThreads(
+			const char*                             a_passLabel,
+			std::uint64_t                           a_stallMs,
+			const std::vector<SampledThreadTarget>& a_targets,
+			const ProcMemSnapshot&                  a_mem,
+			std::uint64_t                           a_deltaPageFaults)
+		{
+			const auto vram = QueryDxgiVram();
+			REX::WARN(
+				"STQC: [FREEZE SAMPLER {}] stall={} ms | VRAM={}/{} MB ({}%), Shared={} MB | ProcWS={} MB, Priv={} MB, dFaults=+{} | SysCommit={}/{} MB, AvailRAM={} MB",
+				a_passLabel,
+				a_stallMs,
+				vram.localUsageMB,
+				vram.localBudgetMB,
+				vram.localPct,
+				vram.nonLocalUsageMB,
+				a_mem.workingSetMB,
+				a_mem.privateMB,
+				a_deltaPageFaults,
+				a_mem.sysCommitMB,
+				a_mem.sysCommitLimitMB,
+				a_mem.availPhysMB);
+
+			constexpr std::size_t kMaxFrames = 14;
+			for (const auto& t : a_targets) {
+				std::uint64_t frames[kMaxFrames]{};
+				const auto    n = CaptureRemoteThreadStack(t.tid, frames, kMaxFrames);
+				std::string   chain;
+				chain.reserve(384);
+				for (std::size_t i = 0; i < n; ++i) {
+					if (i > 0) {
+						chain.append(" <- ");
+					}
+					chain.append(FormatAddrModuleRva(frames[i]));
+				}
+				if (chain.empty()) {
+					chain = "<unavailable>";
+				}
+				REX::WARN(
+					"STQC:   [{} tid={} cpu=+{:.0f}ms (u={:.0f}/k={:.0f})] {}",
+					t.role,
+					t.tid,
+					t.userMs + t.kernelMs,
+					t.userMs,
+					t.kernelMs,
+					chain);
+			}
+		}
+
+		void FreezeSamplerThreadProc()
+		{
+			const DWORD   selfTid          = GetCurrentThreadId();
+			std::uint64_t lastSampledMs    = 0;
+			std::uint64_t lastSampledTick  = 0;
+			REX::INFO("STQC: [FREEZE SAMPLER] Diagnostic stack-sampler armed (threshold=1150 ms, mainTid={}).",
+				g_mainThreadId.load(std::memory_order_acquire));
+
+			for (;;) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+				if (!g_freezeSamplerEnabled.load(std::memory_order_acquire) ||
+				    !g_dxgiReady.load(std::memory_order_acquire)) {
+					continue;
+				}
+				if (g_isLoadingMenuOpen.load(std::memory_order_acquire) ||
+				    g_isMainMenuOpen.load(std::memory_order_acquire) ||
+				    g_isMenuPaused.load(std::memory_order_acquire) ||
+				    g_purgeBoost.load(std::memory_order_relaxed) > 0 ||
+				    g_maxSeenHandle.load(std::memory_order_relaxed) < 128u) {
+					continue;
+				}
+
+				const auto lastTick = g_lastTickMs.load(std::memory_order_relaxed);
+				const auto now      = NowMs();
+				if (lastTick == 0 || now <= lastTick || lastTick == lastSampledTick) {
+					continue;
+				}
+				const auto stallMs = now - lastTick;
+				if (stallMs < 1000ULL || stallMs >= 15000ULL) {
+					continue;
+				}
+				if (lastSampledMs != 0 && (now - lastSampledMs) < 6000ULL) {
+					continue;
+				}
+
+				const auto memBefore = QueryProcMemSnapshot();
+				const auto cpuSnap1  = SnapshotProcessThreadCpu(selfTid);
+				std::this_thread::sleep_for(std::chrono::milliseconds(150));
+
+				// Confirm the freeze is still active after the 150 ms CPU measurement window
+				if (g_lastTickMs.load(std::memory_order_relaxed) != lastTick ||
+				    g_isLoadingMenuOpen.load(std::memory_order_acquire) ||
+				    g_isMainMenuOpen.load(std::memory_order_acquire) ||
+				    g_isMenuPaused.load(std::memory_order_acquire)) {
+					continue;
+				}
+
+				const auto cpuSnap2  = SnapshotProcessThreadCpu(selfTid);
+				const auto memPass1  = QueryProcMemSnapshot();
+				const auto nowPass1  = NowMs();
+				lastSampledMs        = nowPass1;
+				lastSampledTick      = lastTick;
+
+				const DWORD mainTid = g_mainThreadId.load(std::memory_order_acquire);
+				const DWORD tickTid = g_lastTickThreadId.load(std::memory_order_relaxed);
+
+				auto calcDelta = [&](DWORD a_tid, double& a_u, double& a_k) {
+					a_u = 0.0;
+					a_k = 0.0;
+					const auto it2 = cpuSnap2.find(a_tid);
+					const auto it1 = cpuSnap1.find(a_tid);
+					if (it2 != cpuSnap2.end() && it1 != cpuSnap1.end()) {
+						if (it2->second.user100ns >= it1->second.user100ns) {
+							a_u = static_cast<double>(it2->second.user100ns - it1->second.user100ns) / 10000.0;
+						}
+						if (it2->second.kernel100ns >= it1->second.kernel100ns) {
+							a_k = static_cast<double>(it2->second.kernel100ns - it1->second.kernel100ns) / 10000.0;
+						}
+					}
+				};
+
+				std::vector<SampledThreadTarget> targets;
+				std::unordered_set<DWORD>        seen;
+
+				if (mainTid != 0) {
+					double u = 0.0, k = 0.0;
+					calcDelta(mainTid, u, k);
+					targets.push_back({ mainTid, "MAIN", u, k });
+					seen.insert(mainTid);
+				}
+				if (tickTid != 0 && seen.insert(tickTid).second) {
+					double u = 0.0, k = 0.0;
+					calcDelta(tickTid, u, k);
+					targets.push_back({ tickTid, "TICK", u, k });
+				}
+
+				std::vector<SampledThreadTarget> hot;
+				for (const auto& [tid, s2] : cpuSnap2) {
+					if (seen.contains(tid)) {
+						continue;
+					}
+					double u = 0.0, k = 0.0;
+					calcDelta(tid, u, k);
+					if (u + k >= 10.0) {
+						hot.push_back({ tid, "HOT", u, k });
+					}
+				}
+				std::sort(hot.begin(), hot.end(), [](const SampledThreadTarget& a, const SampledThreadTarget& b) {
+					return (a.userMs + a.kernelMs) > (b.userMs + b.kernelMs);
+				});
+				for (std::size_t i = 0; i < hot.size() && i < 4; ++i) {
+					targets.push_back(hot[i]);
+				}
+
+				const std::uint64_t dFaults1 = (memPass1.pageFaults >= memBefore.pageFaults)
+				                                   ? (memPass1.pageFaults - memBefore.pageFaults)
+				                                   : 0ULL;
+				LogSampledThreads("Pass1", nowPass1 - lastTick, targets, memPass1, dFaults1);
+
+				// Optional Pass2 (+450 ms) if freeze is still ongoing to distinguish spinning vs waiting
+				std::this_thread::sleep_for(std::chrono::milliseconds(450));
+				if (g_lastTickMs.load(std::memory_order_relaxed) == lastTick &&
+				    !g_isLoadingMenuOpen.load(std::memory_order_acquire) &&
+				    !g_isMainMenuOpen.load(std::memory_order_acquire) &&
+				    !g_isMenuPaused.load(std::memory_order_acquire)) {
+					const auto memPass2 = QueryProcMemSnapshot();
+					const auto nowPass2 = NowMs();
+					const std::uint64_t dFaults2 = (memPass2.pageFaults >= memPass1.pageFaults)
+					                                   ? (memPass2.pageFaults - memPass1.pageFaults)
+					                                   : 0ULL;
+					if (targets.size() > 4) {
+						targets.resize(4);
+					}
+					LogSampledThreads("Pass2", nowPass2 - lastTick, targets, memPass2, dFaults2);
+				}
+			}
+		}
+	}
+
+	void EngineHooks::Install()
+	{
+		if (g_hooksAttempted.exchange(true, std::memory_order_acq_rel)) {
+			return;
+		}
+
+		const auto base = REX::FModule::GetExecutingModule().GetBaseAddress();
+		if (!base) {
+			REX::ERROR("STQC: Failed to resolve Starfield.exe base address; native hooks disabled.");
+			return;
+		}
+		g_exeBase = base;
+		if (g_mainThreadId.load(std::memory_order_relaxed) == 0) {
+			g_mainThreadId.store(GetCurrentThreadId(), std::memory_order_release);
+		}
+
+		const bool capOk   = InstallSmartCapCaptureHooks(base);
+		const bool resOk   = InstallBSResIdHook(base);
+		const bool degOk   = InstallDegradeHooks(base);
+		const bool decayOk = InstallMenuDecayFixHook(base);
+		const bool menuOk  = InstallMenuLagFixHook(base);
+		(void)BindPendingEvictGuard(base);
+		(void)BindDisplaySettingCallback(base);
+		const bool rtPurgeOk = InstallRenderThreadPurgeHook(base);
+
+		g_smartCapHooksInstalled.store(capOk, std::memory_order_release);
+		g_bsResIdHookInstalled.store(resOk, std::memory_order_release);
+		g_degradeHooksInstalled.store(degOk, std::memory_order_release);
+		g_menuDecayHookInstalled.store(decayOk, std::memory_order_release);
+		g_menuLagHookInstalled.store(menuOk, std::memory_order_release);
+		g_rtPurgeHookInstalled.store(rtPurgeOk, std::memory_order_release);
+	}
+
+	void EngineHooks::InitWatchdog()
+	{
+		// Start async Data\*.ba2 signage/kiosk index scan here at kPostDataLoad (outside
+		// SFSE_PLUGIN_LOAD) to avoid spawning detached OS threads during Wine/Proton DLL init.
+		if (g_smartCapHooksInstalled.load(std::memory_order_acquire) &&
+		    g_degradeHooksInstalled.load(std::memory_order_acquire)) {
+			StartBA2SignageScanAsync();
+		}
+		EnsureDxgiAdapter();
+		(void)RefreshDlssRuntimeInfoImpl(true);
+	}
+
+	DlssRuntimeInfo EngineHooks::RefreshDlssRuntimeInfo(bool a_logDetails) noexcept
+	{
+		return RefreshDlssRuntimeInfoImpl(a_logDetails);
+	}
+
+	DlssRuntimeInfo EngineHooks::GetCachedDlssRuntimeInfo() noexcept
+	{
+		std::scoped_lock lock{ g_dlssInfoMutex };
+		return g_cachedDlssInfo;
+	}
+
+	void EngineHooks::RegisterMenuSink()
+	{
+		if (g_menuSinkRegistered.load(std::memory_order_acquire)) {
+			return;
+		}
+		if (auto* ui = RE::UI::GetSingleton()) {
+			ui->RegisterSink<RE::MenuOpenCloseEvent>(&MenuLagSink::GetSingleton());
+			g_menuSinkRegistered.store(true, std::memory_order_release);
+			if (g_menuDecayHookInstalled.load(std::memory_order_acquire)) {
+				REX::INFO("STQC: Registered RE::UI MenuOpenCloseEvent sink for surgical MenuDecayFix (all menus + post-close cooldown; 3D previews unblocked).");
+			} else {
+				REX::INFO("STQC: Registered RE::UI MenuOpenCloseEvent sink for fallback MenuLagFix (PauseMenu only).");
+			}
+		}
+	}
+
+	void EngineHooks::ResetMenuState()
+	{
+		std::scoped_lock lock{ g_menuMutex };
+		g_openPauseMenus.clear();
+		g_isMenuPaused.store(false, std::memory_order_release);
+		g_is3DPreviewMenuOpen.store(false, std::memory_order_release);
+		g_isMainMenuOpen.store(false, std::memory_order_release);
+		g_resumeAtTickMs.store(0, std::memory_order_release);
+		g_menuDecayCooldownFlag = 0;
+	}
+
+	void EngineHooks::SetDegradeMode(
+		std::int32_t a_capTier,
+		std::int32_t a_fallbackOffset,
+		bool         a_smartCapEnabled,
+		bool         a_protectSignageOnVeryLow,
+		bool         a_allowWarmOffscreenCache) noexcept
+	{
+		g_capTier.store(std::clamp(a_capTier, -1, 2), std::memory_order_relaxed);
+		g_userDegradeOffset.store(std::clamp(a_fallbackOffset, -3, 6), std::memory_order_relaxed);
+		g_smartCapEnabled.store(a_smartCapEnabled, std::memory_order_relaxed);
+		g_protectSignageOnVeryLow.store(a_protectSignageOnVeryLow, std::memory_order_relaxed);
+		g_warmOffscreenRequested.store(a_allowWarmOffscreenCache, std::memory_order_relaxed);
+		if (!a_allowWarmOffscreenCache) {
+			g_offscreenMaxDeg.store(kOffscreenWarmOff, std::memory_order_relaxed);
+		}
+		// User/profile explicitly applied bIgnoreGPUBudget — do not let Watchdog revert it later.
+		g_watchdogSuspendedIgnoreBudget.store(false, std::memory_order_release);
+	}
+
+	void EngineHooks::SetMenuLagFixConfig(bool a_enabled, std::uint32_t a_cooldownMs, bool a_debugLog) noexcept
+	{
+		g_menuLagFixEnabled.store(a_enabled, std::memory_order_release);
+		g_surgicalDecayEnabled = (a_enabled && !g_menuDecayYielding.load(std::memory_order_acquire)) ? 1 : 0;
+		g_menuCooldownMs.store(std::min<std::uint32_t>(a_cooldownMs, 5000), std::memory_order_release);
+		g_menuLagDebugLog.store(a_debugLog, std::memory_order_release);
+		if (!a_enabled) {
+			ResetMenuState();
+		}
+	}
+
+	void EngineHooks::SetVramWatchdogConfig(bool a_enabled, std::uint32_t a_holdMs, bool a_debugLog) noexcept
+	{
+		g_vramWatchdogEnabled.store(a_enabled, std::memory_order_release);
+		g_vramWatchdogHoldMs.store(std::clamp<std::uint32_t>(a_holdMs, 1000, 15000), std::memory_order_release);
+		g_vramWatchdogDebugLog.store(a_debugLog, std::memory_order_release);
+		if (!a_enabled) {
+			g_panicBoost.store(0, std::memory_order_relaxed);
+			RestoreWatchdogIgnoreBudgetIfNeeded();
+		}
+	}
+
+	void EngineHooks::SetKeepUpscalerInMenusMode(std::int32_t a_mode, bool a_currentlyEnforced) noexcept
+	{
+		g_keepUpscalerMode.store(std::clamp<std::int32_t>(a_mode, 0, 2), std::memory_order_release);
+		g_stqcForcedKeepUpscaler.store(a_currentlyEnforced, std::memory_order_release);
+	}
+
+	void EngineHooks::SetPurgeConfig(std::int32_t a_vkCode, bool a_autoOnLockup, std::int32_t a_dlssStrategy) noexcept
+	{
+		g_purgeHotkeyVK.store(std::clamp<std::int32_t>(a_vkCode, 0, 255), std::memory_order_relaxed);
+		g_autoPurgeOnLockup.store(a_autoOnLockup, std::memory_order_relaxed);
+		g_purgeDlssStrategy.store(std::clamp<std::int32_t>(a_dlssStrategy, 0, 2), std::memory_order_relaxed);
+		// Clear any in-flight damper state without overwriting newly applied preset speeds.
+		CancelFgDamperWithoutRestore();
+	}
+
+	void EngineHooks::SetFreezeStackSamplerEnabled(bool a_enabled) noexcept
+	{
+		g_freezeSamplerEnabled.store(a_enabled, std::memory_order_release);
+		if (a_enabled && !g_freezeSamplerStarted.exchange(true, std::memory_order_acq_rel)) {
+			try {
+				std::thread(FreezeSamplerThreadProc).detach();
+			} catch (...) {
+				g_freezeSamplerStarted.store(false, std::memory_order_release);
+			}
+		}
+	}
+
+	void EngineHooks::LogSmartCapStats(std::string_view a_reason)
+	{
+		const std::uint32_t limit = std::min<std::uint32_t>(g_maxSeenHandle.load(std::memory_order_relaxed) + 1, kMaxTrackedHandles);
+		std::uint32_t       buckets[4]{};
+		std::uint32_t       worldDeg[4]{};
+		std::uint32_t       signDeg[4]{};
+		std::uint32_t       ba2Count       = 0;
+		std::uint32_t       ddsCount       = 0;
+		std::uint32_t       protectedCount = 0;
+
+		for (std::uint32_t i = 0; i < limit; ++i) {
+			const std::uint32_t packed = g_texCapTable[i].load(std::memory_order_relaxed);
+			if ((packed & kEntryValidBit) == 0) {
+				continue;
+			}
+			const std::uint32_t b = (packed >> 25) & 3u;
+			++buckets[b];
+			if ((packed & kEntrySourceBA2) != 0) {
+				++ba2Count;
+			} else {
+				++ddsCount;
+			}
+			const std::uint32_t cd = (packed >> 29) & 7u;
+			if ((packed & kEntryProtectedBit) != 0) {
+				++protectedCount;
+				if (cd < 7u) {
+					++signDeg[std::min<std::uint32_t>(cd, 3u)];
+				}
+			} else if (cd < 7u) {
+				++worldDeg[std::min<std::uint32_t>(cd, 3u)];
+			}
+		}
+
+		const std::uint32_t total      = ba2Count + ddsCount;
+		const std::uint32_t indexed    = g_ba2ProtectedIndexed.load(std::memory_order_relaxed) +
+		                                 g_runtimeProtectedIndexed.load(std::memory_order_relaxed);
+		const std::int32_t  tier       = g_capTier.load(std::memory_order_relaxed);
+		const bool          signage1K  = g_protectSignageOnVeryLow.load(std::memory_order_relaxed);
+		const char*         tierName   =
+			(!g_smartCapEnabled.load(std::memory_order_relaxed) || tier < 0) ? "Off(Offset)" :
+			(tier == 0) ? (signage1K ? "512px(Signage=1K)" : "512px") :
+			(tier == 1) ? "1K" : "2K";
+		const auto        vram      = QueryDxgiVram();
+		const auto        eng       = ReadEngineBudgetSnapshot();
+		GpuPoolTelemetry  pools{};
+		ReadGpuPoolTelemetrySEH(pools);
+		const auto        dlss      = GetCachedDlssRuntimeInfo();
+		const std::int32_t warmDeg  = g_offscreenMaxDeg.load(std::memory_order_relaxed);
+		const char*       warmLabel =
+			(warmDeg == 1) ? "Mip1" :
+			(warmDeg == 2) ? "Mip2" : "Off";
+
+		REX::INFO(
+			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={}",
+			Version::DISPLAY,
+			a_reason,
+			total,
+			ba2Count,
+			ddsCount,
+			buckets[3],
+			buckets[2],
+			buckets[1],
+			buckets[0],
+			protectedCount,
+			indexed,
+			g_signagePromotedHits.load(std::memory_order_relaxed),
+			worldDeg[0],
+			worldDeg[1],
+			worldDeg[2],
+			worldDeg[3],
+			signDeg[0],
+			signDeg[1],
+			signDeg[2],
+			signDeg[3],
+			tierName,
+			warmLabel,
+			vram.localUsageMB,
+			vram.localBudgetMB,
+			vram.localPct,
+			vram.nonLocalUsageMB,
+			pools.d3d12maBlockMB,
+			pools.d3d12maAllocMB,
+			pools.rgMB,
+			pools.rgSlabs,
+			pools.slMB,
+			pools.slSlabs,
+			pools.gpuMgrMB,
+			pools.gpuMgrSlabs,
+			eng.valid ? static_cast<int>(eng.budgetState) : -1,
+			eng.valid ? (eng.pendingEvictBytes / (1024LL * 1024LL)) : 0LL,
+			g_pendingEvictHeals.load(std::memory_order_relaxed),
+			dlss.dlssMajor,
+			dlss.dlssMinor,
+			dlss.dlssPatch,
+			dlss.driverOverrideActive || dlss.optiScalerDetected,
+			dlss.anyFrameGenActive,
+			ReadMenuDecayPreservedCount());
+	}
+
+	bool EngineHooks::AreDegradeHooksActive() noexcept
+	{
+		return g_degradeHooksInstalled.load(std::memory_order_acquire);
+	}
+
+	bool EngineHooks::AreSmartCapHooksActive() noexcept
+	{
+		return g_smartCapHooksInstalled.load(std::memory_order_acquire) &&
+		       g_degradeHooksInstalled.load(std::memory_order_acquire) &&
+		       g_smartCapEnabled.load(std::memory_order_acquire);
+	}
+
+	bool EngineHooks::IsMenuDecayFixActive() noexcept
+	{
+		return g_menuDecayHookInstalled.load(std::memory_order_acquire) &&
+		       g_menuLagFixEnabled.load(std::memory_order_acquire);
+	}
+
+	bool EngineHooks::IsMenuLagFixActive() noexcept
+	{
+		return (g_menuDecayHookInstalled.load(std::memory_order_acquire) ||
+		        g_menuLagHookInstalled.load(std::memory_order_acquire)) &&
+		       g_menuLagFixEnabled.load(std::memory_order_acquire);
+	}
+
+	bool EngineHooks::IsVramWatchdogActive() noexcept
+	{
+		return g_dxgiReady.load(std::memory_order_acquire) &&
+		       g_degradeHooksInstalled.load(std::memory_order_acquire) &&
+		       g_menuLagHookInstalled.load(std::memory_order_acquire) &&
+		       g_vramWatchdogEnabled.load(std::memory_order_acquire);
+	}
+}

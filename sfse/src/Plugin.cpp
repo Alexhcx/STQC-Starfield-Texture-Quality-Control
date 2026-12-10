@@ -1,0 +1,125 @@
+	// Copyright (C) 2026  alexhcx
+
+    //This program is free software: you can redistribute it and/or modify
+    //it under the terms of the GNU General Public License as published by
+    //the Free Software Foundation, either version 3 of the License, or
+    //(at your option) any later version.
+
+    //This program is distributed in the hope that it will be useful,
+    //but WITHOUT ANY WARRANTY; without even the implied warranty of
+    //MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    //GNU General Public License for more details.
+
+	//You should have received a copy of the GNU General Public License
+    //along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+	//Source code: https://github.com/Alexhcx/STQC-Starfield-Texture-Quality-Control
+	//Email me: ale.df.hc@gmail.com
+
+#include "Config.h"
+#include "EngineHooks.h"
+#include "PapyrusBridge.h"
+#include "TextureController.h"
+#include "Version.h"
+
+SFSE_PLUGIN_VERSION = []() noexcept {
+	SFSE::PluginVersionData v{};
+	v.PluginVersion({ STQC::Version::MAJOR, STQC::Version::MINOR, STQC::Version::PATCH, 0 });
+	v.PluginName(STQC::Version::NAME);
+	v.AuthorName(STQC::Version::AUTHOR);
+	v.UsesSigScanning(false);
+	v.UsesAddressLibrary(true);
+	v.HasNoStructUse(false);
+	v.IsLayoutDependent(true);
+	v.CompatibleVersions({ SFSE::RUNTIME_LATEST });
+	v.MinimumRequiredXSEVersion({ 0, 2, 0, 0 });
+	return v;
+}();
+
+namespace
+{
+	class LoadGameSink final : public RE::BSTEventSink<RE::TESLoadGameEvent>
+	{
+	public:
+		static LoadGameSink& GetSingleton() noexcept
+		{
+			static LoadGameSink instance;
+			return instance;
+		}
+
+		RE::BSEventNotifyControl ProcessEvent(
+			const RE::TESLoadGameEvent&,
+			RE::BSTEventSource<RE::TESLoadGameEvent>*) override
+		{
+			STQC::EngineHooks::RegisterMenuSink();
+			STQC::EngineHooks::ResetMenuState();
+			STQC::PapyrusBridge::ResetSyncCache();
+			STQC::PapyrusBridge::Register();
+			return RE::BSEventNotifyControl::kContinue;
+		}
+	};
+
+	void OnSFSEMessage(SFSE::MessagingInterface::Message* a_msg)
+	{
+		if (!a_msg) {
+			return;
+		}
+
+		switch (a_msg->type) {
+		case SFSE::MessagingInterface::kPostDataLoad: {
+			REX::INFO("STQC: kPostDataLoad received — initializing DXGI watchdog, menu sink, loading STQC.ini, and applying startup texture profile...");
+			STQC::EngineHooks::Install();
+			STQC::EngineHooks::InitWatchdog();
+			STQC::EngineHooks::RegisterMenuSink();
+
+			auto& cfg = STQC::Config::GetSingleton();
+			cfg.Load();
+			STQC::TextureController::GetSingleton().Apply(cfg.GetSnapshot(), "Boot_kPostDataLoad"sv);
+
+			if (auto* loadSrc = RE::TESLoadGameEvent::GetEventSource()) {
+				loadSrc->RegisterSink(&LoadGameSink::GetSingleton());
+			}
+			STQC::PapyrusBridge::Register();
+		} break;
+
+		case SFSE::MessagingInterface::kPostPostDataLoad: {
+			STQC::EngineHooks::RegisterMenuSink();
+			if (!STQC::PapyrusBridge::Register()) {
+				REX::WARN("STQC: GameVM unavailable at kPostPostDataLoad; will bind on TESLoadGameEvent.");
+			}
+		} break;
+
+		default:
+			break;
+		}
+	}
+}
+
+SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
+{
+	SFSE::Init(a_sfse, {
+		.log            = true,
+		.logLevel       = REX::ELogLevel::Debug,
+		.trampoline     = true,
+		.trampolineSize = 2048,
+		.hook           = false
+	});
+
+	REX::INFO("STQC: Plugin loaded (Starfield Texture Quality Control v{} SFSE Native SmartCap + Signage1K + MenuFix + Universal Upscaler/FG Guard)",
+		STQC::Version::DISPLAY);
+
+	// Install native capture & degrade hooks at plugin load so 100% of textures loaded from boot are tracked.
+	STQC::EngineHooks::Install();
+
+	if (const auto* messaging = SFSE::GetMessagingInterface()) {
+		if (!messaging->RegisterListener(OnSFSEMessage)) {
+			REX::ERROR("STQC: Failed to register SFSE messaging listener.");
+			return false;
+		}
+	} else {
+		REX::ERROR("STQC: SFSE MessagingInterface unavailable.");
+		return false;
+	}
+
+	return true;
+}

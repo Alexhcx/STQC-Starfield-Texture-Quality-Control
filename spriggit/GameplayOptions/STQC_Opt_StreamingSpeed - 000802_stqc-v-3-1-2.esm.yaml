@@ -1,0 +1,406 @@
+FormKey: 000802:stqc-v-3-1-2.esm
+EditorID: STQC_Opt_StreamingSpeed
+FormVersion: 581
+Name:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: 'STQC: Texture Streaming Speed'
+  - Language: English
+    String: 'STQC: Texture Streaming Speed'
+  - Language: Spanish
+    String: 'STQC: Texture Streaming Speed'
+  - Language: French
+    String: 'STQC: Texture Streaming Speed'
+  - Language: Italian
+    String: 'STQC: Texture Streaming Speed'
+  - Language: Japanese
+    String: 'STQC: Texture Streaming Speed'
+  - Language: Polish
+    String: 'STQC: Texture Streaming Speed'
+  - Language: Portuguese_Brazil
+    String: 'STQC: Velocidade de Streaming'
+  - Language: Russian
+    String: 'STQC: Скорость стриминга текстур'
+  - Language: ChineseSimplified
+    String: 'STQC: Texture Streaming Speed'
+Description:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: >-
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: English
+    String: >-
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Spanish
+    String: >-
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: French
+    String: >-
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Italian
+    String: >-
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Japanese
+    String: >-
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Polish
+    String: >-
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Portuguese_Brazil
+    String: >-
+      Define quantos megabytes de textura o streamer pode carregar ou liberar por ciclo (vanilla usa 34 MB). Em AUTO, o padrão 1K (6-8 GB) usa +128 MB para subir e -512 MB de evacuação rápida.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Russian
+    String: >-
+      Задаёт объём текстур (в МБ), который стример может загрузить или выгрузить за цикл (в оригинале 34 МБ). В режиме АВТО профиль 1K (6–8 ГБ) использует +128 МБ на загрузку и -512 МБ на быструю выгрузку.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: ChineseSimplified
+    String: >-
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+Data:
+  MutagenObjectType: FloatGameplayOptionData
+  Value1: 0
+  Value2: 0
+  Max: 4
+  Step: 1
+Rewards:
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Follows the active Texture Quality preset (+64/-512 MB on Low 1K, +48/-512 MB on Very Low and Medium, 34 MB on Vanilla, +256/-512 MB on High and Ultra).'
+    - Language: English
+      String: '{0}: Follows the active Texture Quality preset (+64/-512 MB on Low 1K, +48/-512 MB on Very Low and Medium, 34 MB on Vanilla, +256/-512 MB on High and Ultra).'
+    - Language: Spanish
+      String: '{0}: Follows the active Texture Quality preset (+64/-512 MB on Low 1K, +48/-512 MB on Very Low and Medium, 34 MB on Vanilla, +256/-512 MB on High and Ultra).'
+    - Language: French
+      String: '{0}: Follows the active Texture Quality preset (+64/-512 MB on Low 1K, +48/-512 MB on Very Low and Medium, 34 MB on Vanilla, +256/-512 MB on High and Ultra).'
+    - Language: Italian
+      String: '{0}: Follows the active Texture Quality preset (+64/-512 MB on Low 1K, +48/-512 MB on Very Low and Medium, 34 MB on Vanilla, +256/-512 MB on High and Ultra).'
+    - Language: Japanese
+      String: '{0}: Follows the active Texture Quality preset (+64/-512 MB on Low 1K, +48/-512 MB on Very Low and Medium, 34 MB on Vanilla, +256/-512 MB on High and Ultra).'
+    - Language: Polish
+      String: '{0}: Follows the active Texture Quality preset (+64/-512 MB on Low 1K, +48/-512 MB on Very Low and Medium, 34 MB on Vanilla, +256/-512 MB on High and Ultra).'
+    - Language: Portuguese_Brazil
+      String: '{0}: Segue o preset de qualidade ativo (+64/-512 MB no Baixo 1K, +48/-512 MB no Muito Baixo/Médio, 34 MB no Vanilla, +256/-512 MB no Alto e Ultra).'
+    - Language: Russian
+      String: '{0}: Следует активному пресету (+64/-512 МБ для 1K, +48/-512 МБ для 512px/2K, 34 МБ для Ваниллы, +256/-512 МБ для Высокого и Ультра).'
+    - Language: ChineseSimplified
+      String: '{0}: Follows the active Texture Quality preset (+64/-512 MB on Low 1K, +48/-512 MB on Very Low and Medium, 34 MB on Vanilla, +256/-512 MB on High and Ultra).'
+  SettingValue: 0
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: English
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: Spanish
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: French
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: Italian
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: Japanese
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: Polish
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: Portuguese_Brazil
+      String: 'AUTO (SEGUE O PRESET)'
+    - Language: Russian
+      String: 'АВТО (ПО ПРЕСЕТУ)'
+    - Language: ChineseSimplified
+      String: 'AUTO (FOLLOWS PRESET)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Original conservative streaming rate (34 MB/iter). Minimal PCIe load, slower texture pop-in.'
+    - Language: English
+      String: '{0}: Original conservative streaming rate (34 MB/iter). Minimal PCIe load, slower texture pop-in.'
+    - Language: Spanish
+      String: '{0}: Original conservative streaming rate (34 MB/iter). Minimal PCIe load, slower texture pop-in.'
+    - Language: French
+      String: '{0}: Original conservative streaming rate (34 MB/iter). Minimal PCIe load, slower texture pop-in.'
+    - Language: Italian
+      String: '{0}: Original conservative streaming rate (34 MB/iter). Minimal PCIe load, slower texture pop-in.'
+    - Language: Japanese
+      String: '{0}: Original conservative streaming rate (34 MB/iter). Minimal PCIe load, slower texture pop-in.'
+    - Language: Polish
+      String: '{0}: Original conservative streaming rate (34 MB/iter). Minimal PCIe load, slower texture pop-in.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Taxa conservadora original (34 MB/ciclo). Menor uso de banda PCIe, porém pop-in mais lento.'
+    - Language: Russian
+      String: '{0}: Оригинальная консервативная скорость (34 МБ/цикл). Минимальная нагрузка на PCIe, но медленная подгрузка текстур.'
+    - Language: ChineseSimplified
+      String: '{0}: Original conservative streaming rate (34 MB/iter). Minimal PCIe load, slower texture pop-in.'
+  SettingValue: 1
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'VANILLA (34 MB/iter)'
+    - Language: English
+      String: 'VANILLA (34 MB/iter)'
+    - Language: Spanish
+      String: 'VANILLA (34 MB/iter)'
+    - Language: French
+      String: 'VANILLA (34 MB/iter)'
+    - Language: Italian
+      String: 'VANILLA (34 MB/iter)'
+    - Language: Japanese
+      String: 'VANILLA (34 MB/iter)'
+    - Language: Polish
+      String: 'VANILLA (34 MB/iter)'
+    - Language: Portuguese_Brazil
+      String: 'VANILLA (34 MB/ciclo)'
+    - Language: Russian
+      String: 'ВАНИЛЛА (34 МБ/цикл)'
+    - Language: ChineseSimplified
+      String: 'VANILLA (34 MB/iter)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Balanced 8 GB speed (+128 MB load / -512 MB rapid VRAM eviction). Cuts pop-in nearly 4x and clears VRAM spikes in under a second.'
+    - Language: English
+      String: '{0}: Balanced 8 GB speed (+128 MB load / -512 MB rapid VRAM eviction). Cuts pop-in nearly 4x and clears VRAM spikes in under a second.'
+    - Language: Spanish
+      String: '{0}: Balanced 8 GB speed (+128 MB load / -512 MB rapid VRAM eviction). Cuts pop-in nearly 4x and clears VRAM spikes in under a second.'
+    - Language: French
+      String: '{0}: Balanced 8 GB speed (+128 MB load / -512 MB rapid VRAM eviction). Cuts pop-in nearly 4x and clears VRAM spikes in under a second.'
+    - Language: Italian
+      String: '{0}: Balanced 8 GB speed (+128 MB load / -512 MB rapid VRAM eviction). Cuts pop-in nearly 4x and clears VRAM spikes in under a second.'
+    - Language: Japanese
+      String: '{0}: Balanced 8 GB speed (+128 MB load / -512 MB rapid VRAM eviction). Cuts pop-in nearly 4x and clears VRAM spikes in under a second.'
+    - Language: Polish
+      String: '{0}: Balanced 8 GB speed (+128 MB load / -512 MB rapid VRAM eviction). Cuts pop-in nearly 4x and clears VRAM spikes in under a second.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Velocidade equilibrada para 8 GB (+128 MB subida / -512 MB evacuação rápida). Reduz pop-in em ~4x e alivia picos de VRAM em menos de 1 segundo.'
+    - Language: Russian
+      String: '{0}: Сбалансированная скорость для 8 ГБ (+128 МБ загрузка / -512 МБ быстрая очистка VRAM). Почти в 4 раза меньше подгрузки и мгновенное снятие пиков.'
+    - Language: ChineseSimplified
+      String: '{0}: Balanced 8 GB speed (+128 MB load / -512 MB rapid VRAM eviction). Cuts pop-in nearly 4x and clears VRAM spikes in under a second.'
+  SettingValue: 2
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'FAST (+128 / -512 MB/iter)'
+    - Language: English
+      String: 'FAST (+128 / -512 MB/iter)'
+    - Language: Spanish
+      String: 'FAST (+128 / -512 MB/iter)'
+    - Language: French
+      String: 'FAST (+128 / -512 MB/iter)'
+    - Language: Italian
+      String: 'FAST (+128 / -512 MB/iter)'
+    - Language: Japanese
+      String: 'FAST (+128 / -512 MB/iter)'
+    - Language: Polish
+      String: 'FAST (+128 / -512 MB/iter)'
+    - Language: Portuguese_Brazil
+      String: 'RÁPIDO (+128 / -512 MB/ciclo)'
+    - Language: Russian
+      String: 'БЫСТРАЯ (+128 / -512 МБ/цикл)'
+    - Language: ChineseSimplified
+      String: 'FAST (+128 / -512 MB/iter)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: High-speed streaming (+256 MB load / -512 MB eviction). Ideal for fast NVMe SSDs and 10-12 GB+ GPUs.'
+    - Language: English
+      String: '{0}: High-speed streaming (+256 MB load / -512 MB eviction). Ideal for fast NVMe SSDs and 10-12 GB+ GPUs.'
+    - Language: Spanish
+      String: '{0}: High-speed streaming (+256 MB load / -512 MB eviction). Ideal for fast NVMe SSDs and 10-12 GB+ GPUs.'
+    - Language: French
+      String: '{0}: High-speed streaming (+256 MB load / -512 MB eviction). Ideal for fast NVMe SSDs and 10-12 GB+ GPUs.'
+    - Language: Italian
+      String: '{0}: High-speed streaming (+256 MB load / -512 MB eviction). Ideal for fast NVMe SSDs and 10-12 GB+ GPUs.'
+    - Language: Japanese
+      String: '{0}: High-speed streaming (+256 MB load / -512 MB eviction). Ideal for fast NVMe SSDs and 10-12 GB+ GPUs.'
+    - Language: Polish
+      String: '{0}: High-speed streaming (+256 MB load / -512 MB eviction). Ideal for fast NVMe SSDs and 10-12 GB+ GPUs.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Streaming acelerado (+256 MB subida / -512 MB evacuação). Ideal para SSDs NVMe rápidos e GPUs de 10-12 GB+.'
+    - Language: Russian
+      String: '{0}: Ускоренный стриминг (+256 МБ загрузка / -512 МБ выгрузка). Идеально для быстрых NVMe SSD и видеокарт 10–12 ГБ+.'
+    - Language: ChineseSimplified
+      String: '{0}: High-speed streaming (+256 MB load / -512 MB eviction). Ideal for fast NVMe SSDs and 10-12 GB+ GPUs.'
+  SettingValue: 3
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'VERY FAST (+256 / -512 MB/iter)'
+    - Language: English
+      String: 'VERY FAST (+256 / -512 MB/iter)'
+    - Language: Spanish
+      String: 'VERY FAST (+256 / -512 MB/iter)'
+    - Language: French
+      String: 'VERY FAST (+256 / -512 MB/iter)'
+    - Language: Italian
+      String: 'VERY FAST (+256 / -512 MB/iter)'
+    - Language: Japanese
+      String: 'VERY FAST (+256 / -512 MB/iter)'
+    - Language: Polish
+      String: 'VERY FAST (+256 / -512 MB/iter)'
+    - Language: Portuguese_Brazil
+      String: 'MUITO RÁPIDO (+256 / -512 MB/ciclo)'
+    - Language: Russian
+      String: 'ОЧЕНЬ БЫСТРАЯ (+256 / -512 МБ/цикл)'
+    - Language: ChineseSimplified
+      String: 'VERY FAST (+256 / -512 MB/iter)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Maximum streaming throughput (512 MB/iter). Eliminates pop-in delay on high-end GPUs.'
+    - Language: English
+      String: '{0}: Maximum streaming throughput (512 MB/iter). Eliminates pop-in delay on high-end GPUs.'
+    - Language: Spanish
+      String: '{0}: Maximum streaming throughput (512 MB/iter). Eliminates pop-in delay on high-end GPUs.'
+    - Language: French
+      String: '{0}: Maximum streaming throughput (512 MB/iter). Eliminates pop-in delay on high-end GPUs.'
+    - Language: Italian
+      String: '{0}: Maximum streaming throughput (512 MB/iter). Eliminates pop-in delay on high-end GPUs.'
+    - Language: Japanese
+      String: '{0}: Maximum streaming throughput (512 MB/iter). Eliminates pop-in delay on high-end GPUs.'
+    - Language: Polish
+      String: '{0}: Maximum streaming throughput (512 MB/iter). Eliminates pop-in delay on high-end GPUs.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Taxa máxima de streaming (512 MB/ciclo). Elimina atraso de pop-in em GPUs topo de linha.'
+    - Language: Russian
+      String: '{0}: Максимальная пропускная способность (512 МБ/цикл). Устраняет задержки подгрузки на мощных видеокартах.'
+    - Language: ChineseSimplified
+      String: '{0}: Maximum streaming throughput (512 MB/iter). Eliminates pop-in delay on high-end GPUs.'
+  SettingValue: 4
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'INSTANT (512 MB/iter)'
+    - Language: English
+      String: 'INSTANT (512 MB/iter)'
+    - Language: Spanish
+      String: 'INSTANT (512 MB/iter)'
+    - Language: French
+      String: 'INSTANT (512 MB/iter)'
+    - Language: Italian
+      String: 'INSTANT (512 MB/iter)'
+    - Language: Japanese
+      String: 'INSTANT (512 MB/iter)'
+    - Language: Polish
+      String: 'INSTANT (512 MB/iter)'
+    - Language: Portuguese_Brazil
+      String: 'INSTANTÂNEO (512 MB/ciclo)'
+    - Language: Russian
+      String: 'МГНОВЕННАЯ (512 МБ/цикл)'
+    - Language: ChineseSimplified
+      String: 'INSTANT (512 MB/iter)'
+  RewardValue: 0

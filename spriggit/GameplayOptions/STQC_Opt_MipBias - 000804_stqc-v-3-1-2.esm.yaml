@@ -1,0 +1,406 @@
+FormKey: 000804:stqc-v-3-1-2.esm
+EditorID: STQC_Opt_MipBias
+FormVersion: 581
+Name:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: 'STQC: Texture Sharpness (Mip Bias)'
+  - Language: English
+    String: 'STQC: Texture Sharpness (Mip Bias)'
+  - Language: Spanish
+    String: 'STQC: Texture Sharpness (Mip Bias)'
+  - Language: French
+    String: 'STQC: Texture Sharpness (Mip Bias)'
+  - Language: Italian
+    String: 'STQC: Texture Sharpness (Mip Bias)'
+  - Language: Japanese
+    String: 'STQC: Texture Sharpness (Mip Bias)'
+  - Language: Polish
+    String: 'STQC: Texture Sharpness (Mip Bias)'
+  - Language: Portuguese_Brazil
+    String: 'STQC: Nitidez de Textura (Mip Bias)'
+  - Language: Russian
+    String: 'STQC: Чёткость текстур (Mip Bias)'
+  - Language: ChineseSimplified
+    String: 'STQC: Texture Sharpness (Mip Bias)'
+Description:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: >-
+      Adjusts live per-frame texture mipmap sampling bias (fMipBiasOffset:Display). Negative values sample sharper mip levels; default -0.25 pairs cleanly with 1K-2K textures on 8 GB GPUs.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: English
+    String: >-
+      Adjusts live per-frame texture mipmap sampling bias (fMipBiasOffset:Display). Negative values sample sharper mip levels; default -0.25 pairs cleanly with 1K-2K textures on 8 GB GPUs.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Spanish
+    String: >-
+      Adjusts live per-frame texture mipmap sampling bias (fMipBiasOffset:Display). Negative values sample sharper mip levels; default -0.25 pairs cleanly with 1K-2K textures on 8 GB GPUs.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: French
+    String: >-
+      Adjusts live per-frame texture mipmap sampling bias (fMipBiasOffset:Display). Negative values sample sharper mip levels; default -0.25 pairs cleanly with 1K-2K textures on 8 GB GPUs.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Italian
+    String: >-
+      Adjusts live per-frame texture mipmap sampling bias (fMipBiasOffset:Display). Negative values sample sharper mip levels; default -0.25 pairs cleanly with 1K-2K textures on 8 GB GPUs.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Japanese
+    String: >-
+      Adjusts live per-frame texture mipmap sampling bias (fMipBiasOffset:Display). Negative values sample sharper mip levels; default -0.25 pairs cleanly with 1K-2K textures on 8 GB GPUs.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Polish
+    String: >-
+      Adjusts live per-frame texture mipmap sampling bias (fMipBiasOffset:Display). Negative values sample sharper mip levels; default -0.25 pairs cleanly with 1K-2K textures on 8 GB GPUs.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Portuguese_Brazil
+    String: >-
+      Ajusta ao vivo o desvio de amostragem de mipmap (fMipBiasOffset:Display) a cada frame. Valores negativos deixam texturas mais nítidas; o padrão -0.25 combina com texturas 1K-2K em GPUs de 8 GB.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Russian
+    String: >-
+      Регулирует смещение выборки мип-уровней текстур в реальном времени (fMipBiasOffset:Display). Отрицательные значения повышают чёткость; значение -0.25 оптимально для 1K–2K на 8 ГБ.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: ChineseSimplified
+    String: >-
+      Adjusts live per-frame texture mipmap sampling bias (fMipBiasOffset:Display). Negative values sample sharper mip levels; default -0.25 pairs cleanly with 1K-2K textures on 8 GB GPUs.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+Data:
+  MutagenObjectType: FloatGameplayOptionData
+  Value1: 2
+  Value2: 2
+  Max: 4
+  Step: 1
+Rewards:
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Softer mipmap sampling (+0.50). Reduces shimmering at oblique angles and saves slight texture bandwidth.'
+    - Language: English
+      String: '{0}: Softer mipmap sampling (+0.50). Reduces shimmering at oblique angles and saves slight texture bandwidth.'
+    - Language: Spanish
+      String: '{0}: Softer mipmap sampling (+0.50). Reduces shimmering at oblique angles and saves slight texture bandwidth.'
+    - Language: French
+      String: '{0}: Softer mipmap sampling (+0.50). Reduces shimmering at oblique angles and saves slight texture bandwidth.'
+    - Language: Italian
+      String: '{0}: Softer mipmap sampling (+0.50). Reduces shimmering at oblique angles and saves slight texture bandwidth.'
+    - Language: Japanese
+      String: '{0}: Softer mipmap sampling (+0.50). Reduces shimmering at oblique angles and saves slight texture bandwidth.'
+    - Language: Polish
+      String: '{0}: Softer mipmap sampling (+0.50). Reduces shimmering at oblique angles and saves slight texture bandwidth.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Amostragem mais suave (+0.50). Reduz cintilação em ângulos inclinados e alivia levemente a banda de textura.'
+    - Language: Russian
+      String: '{0}: Более мягкая фильтрация (+0.50). Снижает мерцание под острыми углами и слегка разгружает пропускную способность.'
+    - Language: ChineseSimplified
+      String: '{0}: Softer mipmap sampling (+0.50). Reduces shimmering at oblique angles and saves slight texture bandwidth.'
+  SettingValue: 0
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'SOFT (+0.50)'
+    - Language: English
+      String: 'SOFT (+0.50)'
+    - Language: Spanish
+      String: 'SOFT (+0.50)'
+    - Language: French
+      String: 'SOFT (+0.50)'
+    - Language: Italian
+      String: 'SOFT (+0.50)'
+    - Language: Japanese
+      String: 'SOFT (+0.50)'
+    - Language: Polish
+      String: 'SOFT (+0.50)'
+    - Language: Portuguese_Brazil
+      String: 'SUAVE (+0.50)'
+    - Language: Russian
+      String: 'МЯГКАЯ (+0.50)'
+    - Language: ChineseSimplified
+      String: 'SOFT (+0.50)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Vanilla neutral mipmap bias (0.00). Uses only the game/upscaler default bias.'
+    - Language: English
+      String: '{0}: Vanilla neutral mipmap bias (0.00). Uses only the game/upscaler default bias.'
+    - Language: Spanish
+      String: '{0}: Vanilla neutral mipmap bias (0.00). Uses only the game/upscaler default bias.'
+    - Language: French
+      String: '{0}: Vanilla neutral mipmap bias (0.00). Uses only the game/upscaler default bias.'
+    - Language: Italian
+      String: '{0}: Vanilla neutral mipmap bias (0.00). Uses only the game/upscaler default bias.'
+    - Language: Japanese
+      String: '{0}: Vanilla neutral mipmap bias (0.00). Uses only the game/upscaler default bias.'
+    - Language: Polish
+      String: '{0}: Vanilla neutral mipmap bias (0.00). Uses only the game/upscaler default bias.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Desvio neutro original (0.00). Mantém apenas o valor padrão do jogo/upscaler.'
+    - Language: Russian
+      String: '{0}: Нейтральное стандартное значение (0.00). Используется только базовое смещение игры/апскейлера.'
+    - Language: ChineseSimplified
+      String: '{0}: Vanilla neutral mipmap bias (0.00). Uses only the game/upscaler default bias.'
+  SettingValue: 1
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'DEFAULT (0.00)'
+    - Language: English
+      String: 'DEFAULT (0.00)'
+    - Language: Spanish
+      String: 'DEFAULT (0.00)'
+    - Language: French
+      String: 'DEFAULT (0.00)'
+    - Language: Italian
+      String: 'DEFAULT (0.00)'
+    - Language: Japanese
+      String: 'DEFAULT (0.00)'
+    - Language: Polish
+      String: 'DEFAULT (0.00)'
+    - Language: Portuguese_Brazil
+      String: 'PADRÃO (0.00)'
+    - Language: Russian
+      String: 'СТАНДАРТНАЯ (0.00)'
+    - Language: ChineseSimplified
+      String: 'DEFAULT (0.00)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Subtle extra crispness (-0.25). Enhances 1K-2K texture detail cleanly without harsh aliasing or shimmering.'
+    - Language: English
+      String: '{0}: Subtle extra crispness (-0.25). Enhances 1K-2K texture detail cleanly without harsh aliasing or shimmering.'
+    - Language: Spanish
+      String: '{0}: Subtle extra crispness (-0.25). Enhances 1K-2K texture detail cleanly without harsh aliasing or shimmering.'
+    - Language: French
+      String: '{0}: Subtle extra crispness (-0.25). Enhances 1K-2K texture detail cleanly without harsh aliasing or shimmering.'
+    - Language: Italian
+      String: '{0}: Subtle extra crispness (-0.25). Enhances 1K-2K texture detail cleanly without harsh aliasing or shimmering.'
+    - Language: Japanese
+      String: '{0}: Subtle extra crispness (-0.25). Enhances 1K-2K texture detail cleanly without harsh aliasing or shimmering.'
+    - Language: Polish
+      String: '{0}: Subtle extra crispness (-0.25). Enhances 1K-2K texture detail cleanly without harsh aliasing or shimmering.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Nitidez extra sutil (-0.25). Realça detalhes em texturas 1K-2K de forma limpa, sem serrilhado ou cintilação excessiva.'
+    - Language: Russian
+      String: '{0}: Аккуратное повышение чёткости (-0.25). Улучшает детализацию текстур 1K–2K без заметного мерцания.'
+    - Language: ChineseSimplified
+      String: '{0}: Subtle extra crispness (-0.25). Enhances 1K-2K texture detail cleanly without harsh aliasing or shimmering.'
+  SettingValue: 2
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'SHARP — 8 GB DEFAULT (-0.25)'
+    - Language: English
+      String: 'SHARP — 8 GB DEFAULT (-0.25)'
+    - Language: Spanish
+      String: 'SHARP — 8 GB DEFAULT (-0.25)'
+    - Language: French
+      String: 'SHARP — 8 GB DEFAULT (-0.25)'
+    - Language: Italian
+      String: 'SHARP — 8 GB DEFAULT (-0.25)'
+    - Language: Japanese
+      String: 'SHARP — 8 GB DEFAULT (-0.25)'
+    - Language: Polish
+      String: 'SHARP — 8 GB DEFAULT (-0.25)'
+    - Language: Portuguese_Brazil
+      String: 'NÍTIDO — PADRÃO 8 GB (-0.25)'
+    - Language: Russian
+      String: 'ЧЁТКАЯ — ПО УМОЛЧ. (-0.25)'
+    - Language: ChineseSimplified
+      String: 'SHARP — 8 GB DEFAULT (-0.25)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Stronger mip sharpening (-0.50). Noticeably crisper mid-range surfaces.'
+    - Language: English
+      String: '{0}: Stronger mip sharpening (-0.50). Noticeably crisper mid-range surfaces.'
+    - Language: Spanish
+      String: '{0}: Stronger mip sharpening (-0.50). Noticeably crisper mid-range surfaces.'
+    - Language: French
+      String: '{0}: Stronger mip sharpening (-0.50). Noticeably crisper mid-range surfaces.'
+    - Language: Italian
+      String: '{0}: Stronger mip sharpening (-0.50). Noticeably crisper mid-range surfaces.'
+    - Language: Japanese
+      String: '{0}: Stronger mip sharpening (-0.50). Noticeably crisper mid-range surfaces.'
+    - Language: Polish
+      String: '{0}: Stronger mip sharpening (-0.50). Noticeably crisper mid-range surfaces.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Nitidez mais forte (-0.50). Superfícies a média distância ficam visivelmente mais definidas.'
+    - Language: Russian
+      String: '{0}: Более сильная резкость (-0.50). Заметно более чёткие поверхности на средней дистанции.'
+    - Language: ChineseSimplified
+      String: '{0}: Stronger mip sharpening (-0.50). Noticeably crisper mid-range surfaces.'
+  SettingValue: 3
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'VERY SHARP (-0.50)'
+    - Language: English
+      String: 'VERY SHARP (-0.50)'
+    - Language: Spanish
+      String: 'VERY SHARP (-0.50)'
+    - Language: French
+      String: 'VERY SHARP (-0.50)'
+    - Language: Italian
+      String: 'VERY SHARP (-0.50)'
+    - Language: Japanese
+      String: 'VERY SHARP (-0.50)'
+    - Language: Polish
+      String: 'VERY SHARP (-0.50)'
+    - Language: Portuguese_Brazil
+      String: 'MUITO NÍTIDO (-0.50)'
+    - Language: Russian
+      String: 'ОЧЕНЬ ЧЁТКАЯ (-0.50)'
+    - Language: ChineseSimplified
+      String: 'VERY SHARP (-0.50)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Aggressive mip sharpening (-0.75). Maximum surface detail; may add subtle shimmer with aggressive upscaling.'
+    - Language: English
+      String: '{0}: Aggressive mip sharpening (-0.75). Maximum surface detail; may add subtle shimmer with aggressive upscaling.'
+    - Language: Spanish
+      String: '{0}: Aggressive mip sharpening (-0.75). Maximum surface detail; may add subtle shimmer with aggressive upscaling.'
+    - Language: French
+      String: '{0}: Aggressive mip sharpening (-0.75). Maximum surface detail; may add subtle shimmer with aggressive upscaling.'
+    - Language: Italian
+      String: '{0}: Aggressive mip sharpening (-0.75). Maximum surface detail; may add subtle shimmer with aggressive upscaling.'
+    - Language: Japanese
+      String: '{0}: Aggressive mip sharpening (-0.75). Maximum surface detail; may add subtle shimmer with aggressive upscaling.'
+    - Language: Polish
+      String: '{0}: Aggressive mip sharpening (-0.75). Maximum surface detail; may add subtle shimmer with aggressive upscaling.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Nitidez agressiva (-0.75). Máximo detalhe de superfície; pode gerar leve cintilação com upscaling forte.'
+    - Language: Russian
+      String: '{0}: Агрессивная чёткость (-0.75). Максимум деталей; при сильном апскейлинге возможно лёгкое мерцание.'
+    - Language: ChineseSimplified
+      String: '{0}: Aggressive mip sharpening (-0.75). Maximum surface detail; may add subtle shimmer with aggressive upscaling.'
+  SettingValue: 4
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'MAXIMUM (-0.75)'
+    - Language: English
+      String: 'MAXIMUM (-0.75)'
+    - Language: Spanish
+      String: 'MAXIMUM (-0.75)'
+    - Language: French
+      String: 'MAXIMUM (-0.75)'
+    - Language: Italian
+      String: 'MAXIMUM (-0.75)'
+    - Language: Japanese
+      String: 'MAXIMUM (-0.75)'
+    - Language: Polish
+      String: 'MAXIMUM (-0.75)'
+    - Language: Portuguese_Brazil
+      String: 'MÁXIMO (-0.75)'
+    - Language: Russian
+      String: 'МАКСИМАЛЬНАЯ (-0.75)'
+    - Language: ChineseSimplified
+      String: 'MAXIMUM (-0.75)'
+  RewardValue: 0

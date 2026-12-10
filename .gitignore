@@ -1,0 +1,37 @@
+# Artefatos de build e distribuição local
+/build/
+/release/
+/sfse/out/
+out/
+
+# CMake / Ninja / Visual Studio
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+build.ninja
+.ninja_deps
+.ninja_log
+.vs/
+*.user
+*.suo
+*.sln.docstates
+
+# Binários compilados e símbolos
+*.dll
+*.pdb
+*.lib
+*.exp
+*.obj
+*.ilk
+*.pex
+*.ba2
+*.esm
+*.esp
+*.zip
+*.7z
+
+# Arquivos temporários e logs
+*.log
+*.dmp
+*.bak
+estrutura.txt

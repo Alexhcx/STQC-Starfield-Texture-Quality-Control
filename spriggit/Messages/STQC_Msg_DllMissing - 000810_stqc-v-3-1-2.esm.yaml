@@ -1,0 +1,28 @@
+FormKey: 000810:stqc-v-3-1-2.esm
+EditorID: STQC_Msg_DllMissing
+FormVersion: 581
+Description:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: '[STQC] STQC.dll is not loaded! Launch Starfield via sfse_loader.exe for Texture Quality Control.'
+  - Language: English
+    String: '[STQC] STQC.dll is not loaded! Launch Starfield via sfse_loader.exe for Texture Quality Control.'
+  - Language: Spanish
+    String: '[STQC] STQC.dll is not loaded! Launch Starfield via sfse_loader.exe for Texture Quality Control.'
+  - Language: French
+    String: '[STQC] STQC.dll is not loaded! Launch Starfield via sfse_loader.exe for Texture Quality Control.'
+  - Language: Italian
+    String: '[STQC] STQC.dll is not loaded! Launch Starfield via sfse_loader.exe for Texture Quality Control.'
+  - Language: Japanese
+    String: '[STQC] STQC.dll is not loaded! Launch Starfield via sfse_loader.exe for Texture Quality Control.'
+  - Language: Polish
+    String: '[STQC] STQC.dll is not loaded! Launch Starfield via sfse_loader.exe for Texture Quality Control.'
+  - Language: Portuguese_Brazil
+    String: '[STQC] STQC.dll não carregada! Inicie o Starfield pelo sfse_loader.exe para ativar o Controle de Texturas.'
+  - Language: Russian
+    String: '[STQC] STQC.dll не загружен! Запустите Starfield через sfse_loader.exe для работы контроля качества текстур.'
+  - Language: ChineseSimplified
+    String: '[STQC] STQC.dll is not loaded! Launch Starfield via sfse_loader.exe for Texture Quality Control.'
+DisplayTime: 3
+BNAM: 4294967295

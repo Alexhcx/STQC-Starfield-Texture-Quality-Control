@@ -1,0 +1,474 @@
+FormKey: 000801:stqc-v-3-1-2.esm
+EditorID: STQC_Opt_TextureQuality
+FormVersion: 581
+Name:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: 'STQC: Texture Quality'
+  - Language: English
+    String: 'STQC: Texture Quality'
+  - Language: Spanish
+    String: 'STQC: Texture Quality'
+  - Language: French
+    String: 'STQC: Texture Quality'
+  - Language: Italian
+    String: 'STQC: Texture Quality'
+  - Language: Japanese
+    String: 'STQC: Texture Quality'
+  - Language: Polish
+    String: 'STQC: Texture Quality'
+  - Language: Portuguese_Brazil
+    String: 'STQC: Qualidade das Texturas'
+  - Language: Russian
+    String: 'STQC: Качество текстур'
+  - Language: ChineseSimplified
+    String: 'STQC: Texture Quality'
+Description:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: >-
+      Controls Starfield's live Texture Streamer uniformly across all distances via native SFSE hooks. Default is Low (1K), calibrated for smooth 6-8 GB VRAM gameplay even in dense cities like New Atlantis. Changes apply live immediately.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: English
+    String: >-
+      Controls Starfield's live Texture Streamer uniformly across all distances via native SFSE hooks. Default is Low (1K), calibrated for smooth 6-8 GB VRAM gameplay even in dense cities like New Atlantis. Changes apply live immediately.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: Spanish
+    String: >-
+      Controls Starfield's live Texture Streamer uniformly across all distances via native SFSE hooks. Default is Low (1K), calibrated for smooth 6-8 GB VRAM gameplay even in dense cities like New Atlantis. Changes apply live immediately.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: French
+    String: >-
+      Controls Starfield's live Texture Streamer uniformly across all distances via native SFSE hooks. Default is Low (1K), calibrated for smooth 6-8 GB VRAM gameplay even in dense cities like New Atlantis. Changes apply live immediately.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: Italian
+    String: >-
+      Controls Starfield's live Texture Streamer uniformly across all distances via native SFSE hooks. Default is Low (1K), calibrated for smooth 6-8 GB VRAM gameplay even in dense cities like New Atlantis. Changes apply live immediately.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: Japanese
+    String: >-
+      Controls Starfield's live Texture Streamer uniformly across all distances via native SFSE hooks. Default is Low (1K), calibrated for smooth 6-8 GB VRAM gameplay even in dense cities like New Atlantis. Changes apply live immediately.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: Polish
+    String: >-
+      Controls Starfield's live Texture Streamer uniformly across all distances via native SFSE hooks. Default is Low (1K), calibrated for smooth 6-8 GB VRAM gameplay even in dense cities like New Atlantis. Changes apply live immediately.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: Portuguese_Brazil
+    String: >-
+      Controla o Texture Streamer do Starfield de forma uniforme em todas as distâncias via hooks nativos SFSE. O padrão é Baixo (1K), calibrado para rodar fluido em GPUs de 6-8 GB de VRAM mesmo em cidades densas como New Atlantis. As mudanças atuam ao vivo.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: Russian
+    String: >-
+      Управляет потоковой загрузкой текстур Starfield равномерно на всех дистанциях через нативные хуки SFSE. По умолчанию — Низкое (1K), настроено для плавной игры на видеокартах с 6–8 ГБ видеопамяти даже в Нью-Атлантисе. Изменения применяются сразу.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: ChineseSimplified
+    String: >-
+      Controls Starfield's live Texture Streamer uniformly across all distances via native SFSE hooks. Default is Low (1K), calibrated for smooth 6-8 GB VRAM gameplay even in dense cities like New Atlantis. Changes apply live immediately.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+Data:
+  MutagenObjectType: FloatGameplayOptionData
+  Value1: 2
+  Value2: 2
+  Max: 5
+  Step: 1
+Rewards:
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Restores Bethesda''s exact default dynamic texture streamer values.'
+    - Language: English
+      String: '{0}: Restores Bethesda''s exact default dynamic texture streamer values.'
+    - Language: Spanish
+      String: '{0}: Restores Bethesda''s exact default dynamic texture streamer values.'
+    - Language: French
+      String: '{0}: Restores Bethesda''s exact default dynamic texture streamer values.'
+    - Language: Italian
+      String: '{0}: Restores Bethesda''s exact default dynamic texture streamer values.'
+    - Language: Japanese
+      String: '{0}: Restores Bethesda''s exact default dynamic texture streamer values.'
+    - Language: Polish
+      String: '{0}: Restores Bethesda''s exact default dynamic texture streamer values.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Restaura exatamente os valores dinâmicos originais da Bethesda.'
+    - Language: Russian
+      String: '{0}: Возвращает точные стандартные динамические настройки Bethesda.'
+    - Language: ChineseSimplified
+      String: '{0}: Restores Bethesda''s exact default dynamic texture streamer values.'
+  SettingValue: 0
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'DYNAMIC (VANILLA)'
+    - Language: English
+      String: 'DYNAMIC (VANILLA)'
+    - Language: Spanish
+      String: 'DYNAMIC (VANILLA)'
+    - Language: French
+      String: 'DYNAMIC (VANILLA)'
+    - Language: Italian
+      String: 'DYNAMIC (VANILLA)'
+    - Language: Japanese
+      String: 'DYNAMIC (VANILLA)'
+    - Language: Polish
+      String: 'DYNAMIC (VANILLA)'
+    - Language: Portuguese_Brazil
+      String: 'DINÂMICO (VANILLA)'
+    - Language: Russian
+      String: 'ДИНАМИЧЕСКОЕ (ВАНИЛЛА)'
+    - Language: ChineseSimplified
+      String: 'DYNAMIC (VANILLA)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Maximum VRAM savings (512px Smart Cap while keeping signage, kiosks, posters and screens sharp at 1K). Best for 4 GB GPUs or extreme VRAM relief.'
+    - Language: English
+      String: '{0}: Maximum VRAM savings (512px Smart Cap while keeping signage, kiosks, posters and screens sharp at 1K). Best for 4 GB GPUs or extreme VRAM relief.'
+    - Language: Spanish
+      String: '{0}: Maximum VRAM savings (512px Smart Cap while keeping signage, kiosks, posters and screens sharp at 1K). Best for 4 GB GPUs or extreme VRAM relief.'
+    - Language: French
+      String: '{0}: Maximum VRAM savings (512px Smart Cap while keeping signage, kiosks, posters and screens sharp at 1K). Best for 4 GB GPUs or extreme VRAM relief.'
+    - Language: Italian
+      String: '{0}: Maximum VRAM savings (512px Smart Cap while keeping signage, kiosks, posters and screens sharp at 1K). Best for 4 GB GPUs or extreme VRAM relief.'
+    - Language: Japanese
+      String: '{0}: Maximum VRAM savings (512px Smart Cap while keeping signage, kiosks, posters and screens sharp at 1K). Best for 4 GB GPUs or extreme VRAM relief.'
+    - Language: Polish
+      String: '{0}: Maximum VRAM savings (512px Smart Cap while keeping signage, kiosks, posters and screens sharp at 1K). Best for 4 GB GPUs or extreme VRAM relief.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Economia máxima de VRAM (limite inteligente de 512px mantendo placas, quiosques, cartazes e telas em 1K). Ideal para GPUs de 4 GB ou alívio extremo.'
+    - Language: Russian
+      String: '{0}: Максимальная экономия VRAM (умный лимит 512px с сохранением чёткости вывесок, киосков и экранов в 1K). Подходит для карт с 4 ГБ.'
+    - Language: ChineseSimplified
+      String: '{0}: Maximum VRAM savings (512px Smart Cap while keeping signage, kiosks, posters and screens sharp at 1K). Best for 4 GB GPUs or extreme VRAM relief.'
+  SettingValue: 1
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'VERY LOW (512px / 4 GB)'
+    - Language: English
+      String: 'VERY LOW (512px / 4 GB)'
+    - Language: Spanish
+      String: 'VERY LOW (512px / 4 GB)'
+    - Language: French
+      String: 'VERY LOW (512px / 4 GB)'
+    - Language: Italian
+      String: 'VERY LOW (512px / 4 GB)'
+    - Language: Japanese
+      String: 'VERY LOW (512px / 4 GB)'
+    - Language: Polish
+      String: 'VERY LOW (512px / 4 GB)'
+    - Language: Portuguese_Brazil
+      String: 'MUITO BAIXO (512px / 4 GB)'
+    - Language: Russian
+      String: 'ОЧЕНЬ НИЗКОЕ (512px / 4 ГБ)'
+    - Language: ChineseSimplified
+      String: 'VERY LOW (512px / 4 GB)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Recommended safe default for 6-8 GB VRAM GPUs (1K Smart Cap: caps only textures above 1K; up to 1K stay native Mip 0). Leaves generous VRAM headroom even in New Atlantis.'
+    - Language: English
+      String: '{0}: Recommended safe default for 6-8 GB VRAM GPUs (1K Smart Cap: caps only textures above 1K; up to 1K stay native Mip 0). Leaves generous VRAM headroom even in New Atlantis.'
+    - Language: Spanish
+      String: '{0}: Recommended safe default for 6-8 GB VRAM GPUs (1K Smart Cap: caps only textures above 1K; up to 1K stay native Mip 0). Leaves generous VRAM headroom even in New Atlantis.'
+    - Language: French
+      String: '{0}: Recommended safe default for 6-8 GB VRAM GPUs (1K Smart Cap: caps only textures above 1K; up to 1K stay native Mip 0). Leaves generous VRAM headroom even in New Atlantis.'
+    - Language: Italian
+      String: '{0}: Recommended safe default for 6-8 GB VRAM GPUs (1K Smart Cap: caps only textures above 1K; up to 1K stay native Mip 0). Leaves generous VRAM headroom even in New Atlantis.'
+    - Language: Japanese
+      String: '{0}: Recommended safe default for 6-8 GB VRAM GPUs (1K Smart Cap: caps only textures above 1K; up to 1K stay native Mip 0). Leaves generous VRAM headroom even in New Atlantis.'
+    - Language: Polish
+      String: '{0}: Recommended safe default for 6-8 GB VRAM GPUs (1K Smart Cap: caps only textures above 1K; up to 1K stay native Mip 0). Leaves generous VRAM headroom even in New Atlantis.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Padrão seguro recomendado para GPUs de 6-8 GB (limite inteligente 1K: reduz apenas texturas acima de 1K; até 1K ficam nativas). Mantém ótima folga de VRAM até em New Atlantis.'
+    - Language: Russian
+      String: '{0}: Рекомендуемый безопасный профиль для 6–8 ГБ (умный лимит 1K: ограничиваются только текстуры выше 1K, остальные остаются в оригинале). Оставляет запас VRAM даже в Нью-Атлантисе.'
+    - Language: ChineseSimplified
+      String: '{0}: Recommended safe default for 6-8 GB VRAM GPUs (1K Smart Cap: caps only textures above 1K; up to 1K stay native Mip 0). Leaves generous VRAM headroom even in New Atlantis.'
+  SettingValue: 2
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'LOW (1K / 6-8 GB — DEFAULT)'
+    - Language: English
+      String: 'LOW (1K / 6-8 GB — DEFAULT)'
+    - Language: Spanish
+      String: 'LOW (1K / 6-8 GB — DEFAULT)'
+    - Language: French
+      String: 'LOW (1K / 6-8 GB — DEFAULT)'
+    - Language: Italian
+      String: 'LOW (1K / 6-8 GB — DEFAULT)'
+    - Language: Japanese
+      String: 'LOW (1K / 6-8 GB — DEFAULT)'
+    - Language: Polish
+      String: 'LOW (1K / 6-8 GB — DEFAULT)'
+    - Language: Portuguese_Brazil
+      String: 'BAIXO (1K / 6-8 GB — PADRÃO)'
+    - Language: Russian
+      String: 'НИЗКОЕ (1K / 6–8 ГБ — ПО УМОЛЧ.)'
+    - Language: ChineseSimplified
+      String: 'LOW (1K / 6-8 GB — DEFAULT)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Balanced 2K Smart Cap (caps only 4K textures to 2K; up to 2K stay native Mip 0) for 8 GB VRAM GPUs. Sharper than 1K; may push VRAM harder in dense cities.'
+    - Language: English
+      String: '{0}: Balanced 2K Smart Cap (caps only 4K textures to 2K; up to 2K stay native Mip 0) for 8 GB VRAM GPUs. Sharper than 1K; may push VRAM harder in dense cities.'
+    - Language: Spanish
+      String: '{0}: Balanced 2K Smart Cap (caps only 4K textures to 2K; up to 2K stay native Mip 0) for 8 GB VRAM GPUs. Sharper than 1K; may push VRAM harder in dense cities.'
+    - Language: French
+      String: '{0}: Balanced 2K Smart Cap (caps only 4K textures to 2K; up to 2K stay native Mip 0) for 8 GB VRAM GPUs. Sharper than 1K; may push VRAM harder in dense cities.'
+    - Language: Italian
+      String: '{0}: Balanced 2K Smart Cap (caps only 4K textures to 2K; up to 2K stay native Mip 0) for 8 GB VRAM GPUs. Sharper than 1K; may push VRAM harder in dense cities.'
+    - Language: Japanese
+      String: '{0}: Balanced 2K Smart Cap (caps only 4K textures to 2K; up to 2K stay native Mip 0) for 8 GB VRAM GPUs. Sharper than 1K; may push VRAM harder in dense cities.'
+    - Language: Polish
+      String: '{0}: Balanced 2K Smart Cap (caps only 4K textures to 2K; up to 2K stay native Mip 0) for 8 GB VRAM GPUs. Sharper than 1K; may push VRAM harder in dense cities.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Limite inteligente 2K (reduz apenas texturas 4K para 2K; até 2K ficam nativas) para GPUs de 8 GB. Mais nítido que 1K; pode exigir mais VRAM em cidades densas.'
+    - Language: Russian
+      String: '{0}: Сбалансированный умный лимит 2K (снижает только 4K до 2K; до 2K остаются в оригинале) для карт на 8 ГБ. Чётче 1K, но может сильнее нагружать VRAM в городах.'
+    - Language: ChineseSimplified
+      String: '{0}: Balanced 2K Smart Cap (caps only 4K textures to 2K; up to 2K stay native Mip 0) for 8 GB VRAM GPUs. Sharper than 1K; may push VRAM harder in dense cities.'
+  SettingValue: 3
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'MEDIUM (2K / 8 GB VRAM)'
+    - Language: English
+      String: 'MEDIUM (2K / 8 GB VRAM)'
+    - Language: Spanish
+      String: 'MEDIUM (2K / 8 GB VRAM)'
+    - Language: French
+      String: 'MEDIUM (2K / 8 GB VRAM)'
+    - Language: Italian
+      String: 'MEDIUM (2K / 8 GB VRAM)'
+    - Language: Japanese
+      String: 'MEDIUM (2K / 8 GB VRAM)'
+    - Language: Polish
+      String: 'MEDIUM (2K / 8 GB VRAM)'
+    - Language: Portuguese_Brazil
+      String: 'MÉDIO (2K / 8 GB VRAM)'
+    - Language: Russian
+      String: 'СРЕДНЕЕ (2K / 8 ГБ VRAM)'
+    - Language: ChineseSimplified
+      String: 'MEDIUM (2K / 8 GB VRAM)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Full close-up 4K resolution (0 mip offset, standard distance curve) while strictly respecting GPU VRAM limits. Recommended for 10-12 GB+ VRAM.'
+    - Language: English
+      String: '{0}: Full close-up 4K resolution (0 mip offset, standard distance curve) while strictly respecting GPU VRAM limits. Recommended for 10-12 GB+ VRAM.'
+    - Language: Spanish
+      String: '{0}: Full close-up 4K resolution (0 mip offset, standard distance curve) while strictly respecting GPU VRAM limits. Recommended for 10-12 GB+ VRAM.'
+    - Language: French
+      String: '{0}: Full close-up 4K resolution (0 mip offset, standard distance curve) while strictly respecting GPU VRAM limits. Recommended for 10-12 GB+ VRAM.'
+    - Language: Italian
+      String: '{0}: Full close-up 4K resolution (0 mip offset, standard distance curve) while strictly respecting GPU VRAM limits. Recommended for 10-12 GB+ VRAM.'
+    - Language: Japanese
+      String: '{0}: Full close-up 4K resolution (0 mip offset, standard distance curve) while strictly respecting GPU VRAM limits. Recommended for 10-12 GB+ VRAM.'
+    - Language: Polish
+      String: '{0}: Full close-up 4K resolution (0 mip offset, standard distance curve) while strictly respecting GPU VRAM limits. Recommended for 10-12 GB+ VRAM.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Resolução máxima 4K de perto (offset 0, curva de distância padrão), respeitando rigorosamente o limite de VRAM. Recomendado para 10-12 GB+ de VRAM.'
+    - Language: Russian
+      String: '{0}: Полное разрешение 4K вблизи (сдвиг 0, стандартная кривая дистанции) с соблюдением лимита VRAM. Рекомендуется для 10–12 ГБ+.'
+    - Language: ChineseSimplified
+      String: '{0}: Full close-up 4K resolution (0 mip offset, standard distance curve) while strictly respecting GPU VRAM limits. Recommended for 10-12 GB+ VRAM.'
+  SettingValue: 4
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'HIGH (4K SAFE / 10-12 GB)'
+    - Language: English
+      String: 'HIGH (4K SAFE / 10-12 GB)'
+    - Language: Spanish
+      String: 'HIGH (4K SAFE / 10-12 GB)'
+    - Language: French
+      String: 'HIGH (4K SAFE / 10-12 GB)'
+    - Language: Italian
+      String: 'HIGH (4K SAFE / 10-12 GB)'
+    - Language: Japanese
+      String: 'HIGH (4K SAFE / 10-12 GB)'
+    - Language: Polish
+      String: 'HIGH (4K SAFE / 10-12 GB)'
+    - Language: Portuguese_Brazil
+      String: 'ALTO (4K SEGURO / 10-12 GB)'
+    - Language: Russian
+      String: 'ВЫСОКОЕ (4K БЕЗОП. / 10–12 ГБ)'
+    - Language: ChineseSimplified
+      String: 'HIGH (4K SAFE / 10-12 GB)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Sharper mid-to-far range (-1 mip offset + 2x reach curve) while strictly obeying DXGI VRAM budget so 16-20 GB GPUs use 14-18 GB smoothly without overflowing.'
+    - Language: English
+      String: '{0}: Sharper mid-to-far range (-1 mip offset + 2x reach curve) while strictly obeying DXGI VRAM budget so 16-20 GB GPUs use 14-18 GB smoothly without overflowing.'
+    - Language: Spanish
+      String: '{0}: Sharper mid-to-far range (-1 mip offset + 2x reach curve) while strictly obeying DXGI VRAM budget so 16-20 GB GPUs use 14-18 GB smoothly without overflowing.'
+    - Language: French
+      String: '{0}: Sharper mid-to-far range (-1 mip offset + 2x reach curve) while strictly obeying DXGI VRAM budget so 16-20 GB GPUs use 14-18 GB smoothly without overflowing.'
+    - Language: Italian
+      String: '{0}: Sharper mid-to-far range (-1 mip offset + 2x reach curve) while strictly obeying DXGI VRAM budget so 16-20 GB GPUs use 14-18 GB smoothly without overflowing.'
+    - Language: Japanese
+      String: '{0}: Sharper mid-to-far range (-1 mip offset + 2x reach curve) while strictly obeying DXGI VRAM budget so 16-20 GB GPUs use 14-18 GB smoothly without overflowing.'
+    - Language: Polish
+      String: '{0}: Sharper mid-to-far range (-1 mip offset + 2x reach curve) while strictly obeying DXGI VRAM budget so 16-20 GB GPUs use 14-18 GB smoothly without overflowing.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Maior nitidez a média/longa distância (-1 mip + curva 2x mais longa) respeitando o limite DXGI, aproveitando 14-18 GB em GPUs de 16-20 GB sem estourar a VRAM.'
+    - Language: Russian
+      String: '{0}: Повышенная чёткость на средней и дальней дистанции (сдвиг -1 + удвоенная дальность) с соблюдением лимита DXGI — безопасно использует 14–18 ГБ на картах 16–20 ГБ.'
+    - Language: ChineseSimplified
+      String: '{0}: Sharper mid-to-far range (-1 mip offset + 2x reach curve) while strictly obeying DXGI VRAM budget so 16-20 GB GPUs use 14-18 GB smoothly without overflowing.'
+  SettingValue: 5
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'ULTRA (4K+ / 16 GB+ SAFE)'
+    - Language: English
+      String: 'ULTRA (4K+ / 16 GB+ SAFE)'
+    - Language: Spanish
+      String: 'ULTRA (4K+ / 16 GB+ SAFE)'
+    - Language: French
+      String: 'ULTRA (4K+ / 16 GB+ SAFE)'
+    - Language: Italian
+      String: 'ULTRA (4K+ / 16 GB+ SAFE)'
+    - Language: Japanese
+      String: 'ULTRA (4K+ / 16 GB+ SAFE)'
+    - Language: Polish
+      String: 'ULTRA (4K+ / 16 GB+ SAFE)'
+    - Language: Portuguese_Brazil
+      String: 'ULTRA (4K+ / 16 GB+ SEGURO)'
+    - Language: Russian
+      String: 'УЛЬТРА (4K+ / 16 ГБ+ БЕЗОП.)'
+    - Language: ChineseSimplified
+      String: 'ULTRA (4K+ / 16 GB+ SAFE)'
+  RewardValue: 0

@@ -1,0 +1,474 @@
+FormKey: 000803:stqc-v-3-1-2.esm
+EditorID: STQC_Opt_VramPolicy
+FormVersion: 581
+Name:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: 'STQC: VRAM Budget Policy'
+  - Language: English
+    String: 'STQC: VRAM Budget Policy'
+  - Language: Spanish
+    String: 'STQC: VRAM Budget Policy'
+  - Language: French
+    String: 'STQC: VRAM Budget Policy'
+  - Language: Italian
+    String: 'STQC: VRAM Budget Policy'
+  - Language: Japanese
+    String: 'STQC: VRAM Budget Policy'
+  - Language: Polish
+    String: 'STQC: VRAM Budget Policy'
+  - Language: Portuguese_Brazil
+    String: 'STQC: Política de Orçamento de VRAM'
+  - Language: Russian
+    String: 'STQC: Политика бюджета VRAM'
+  - Language: ChineseSimplified
+    String: 'STQC: VRAM Budget Policy'
+Description:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: >-
+      Controls how much free VRAM headroom Starfield guards to absorb menu spikes and prevent DX12 WDDM 1 FPS paging. AUTO applies Safe 8 GB headroom (768 MB reserve / 1280 MB target) on the default preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: English
+    String: >-
+      Controls how much free VRAM headroom Starfield guards to absorb menu spikes and prevent DX12 WDDM 1 FPS paging. AUTO applies Safe 8 GB headroom (768 MB reserve / 1280 MB target) on the default preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: Spanish
+    String: >-
+      Controls how much free VRAM headroom Starfield guards to absorb menu spikes and prevent DX12 WDDM 1 FPS paging. AUTO applies Safe 8 GB headroom (768 MB reserve / 1280 MB target) on the default preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: French
+    String: >-
+      Controls how much free VRAM headroom Starfield guards to absorb menu spikes and prevent DX12 WDDM 1 FPS paging. AUTO applies Safe 8 GB headroom (768 MB reserve / 1280 MB target) on the default preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: Italian
+    String: >-
+      Controls how much free VRAM headroom Starfield guards to absorb menu spikes and prevent DX12 WDDM 1 FPS paging. AUTO applies Safe 8 GB headroom (768 MB reserve / 1280 MB target) on the default preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: Japanese
+    String: >-
+      Controls how much free VRAM headroom Starfield guards to absorb menu spikes and prevent DX12 WDDM 1 FPS paging. AUTO applies Safe 8 GB headroom (768 MB reserve / 1280 MB target) on the default preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: Polish
+    String: >-
+      Controls how much free VRAM headroom Starfield guards to absorb menu spikes and prevent DX12 WDDM 1 FPS paging. AUTO applies Safe 8 GB headroom (768 MB reserve / 1280 MB target) on the default preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: Portuguese_Brazil
+    String: >-
+      Controla quanta folga de VRAM o Starfield reserva para absorver picos de menu e evitar o bug de 1 FPS no DX12. Em AUTO, o padrão aplica margem Segura 8 GB (768 MB livre / 1280 MB alvo).
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: Russian
+    String: >-
+      Задаёт запас свободной VRAM для сглаживания пиков при открытии меню и защиты от падения до 1 FPS в DX12. В режиме АВТО применяется безопасный запас для 8 ГБ (резерв 768 МБ / цель 1280 МБ).
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+  - Language: ChineseSimplified
+    String: >-
+      Controls how much free VRAM headroom Starfield guards to absorb menu spikes and prevent DX12 WDDM 1 FPS paging. AUTO applies Safe 8 GB headroom (768 MB reserve / 1280 MB target) on the default preset.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+
+      {5}
+Data:
+  MutagenObjectType: FloatGameplayOptionData
+  Value1: 0
+  Value2: 0
+  Max: 5
+  Step: 1
+Rewards:
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Follows the active Texture Quality preset (Safe 768/1280 MB on Low/Medium, 384/896 MB on High, High VRAM 16 GB+ Safe on Ultra, Vanilla 128/512 MB on Dynamic).'
+    - Language: English
+      String: '{0}: Follows the active Texture Quality preset (Safe 768/1280 MB on Low/Medium, 384/896 MB on High, High VRAM 16 GB+ Safe on Ultra, Vanilla 128/512 MB on Dynamic).'
+    - Language: Spanish
+      String: '{0}: Follows the active Texture Quality preset (Safe 768/1280 MB on Low/Medium, 384/896 MB on High, High VRAM 16 GB+ Safe on Ultra, Vanilla 128/512 MB on Dynamic).'
+    - Language: French
+      String: '{0}: Follows the active Texture Quality preset (Safe 768/1280 MB on Low/Medium, 384/896 MB on High, High VRAM 16 GB+ Safe on Ultra, Vanilla 128/512 MB on Dynamic).'
+    - Language: Italian
+      String: '{0}: Follows the active Texture Quality preset (Safe 768/1280 MB on Low/Medium, 384/896 MB on High, High VRAM 16 GB+ Safe on Ultra, Vanilla 128/512 MB on Dynamic).'
+    - Language: Japanese
+      String: '{0}: Follows the active Texture Quality preset (Safe 768/1280 MB on Low/Medium, 384/896 MB on High, High VRAM 16 GB+ Safe on Ultra, Vanilla 128/512 MB on Dynamic).'
+    - Language: Polish
+      String: '{0}: Follows the active Texture Quality preset (Safe 768/1280 MB on Low/Medium, 384/896 MB on High, High VRAM 16 GB+ Safe on Ultra, Vanilla 128/512 MB on Dynamic).'
+    - Language: Portuguese_Brazil
+      String: '{0}: Segue o preset ativo (Segura 768/1280 MB no Baixo/Médio, 384/896 MB no Alto, Alta VRAM 16 GB+ Segura no Ultra, Vanilla 128/512 MB no Dinâmico).'
+    - Language: Russian
+      String: '{0}: Следует активному пресету (Безопасная 768/1280 МБ для 1K/2K, 384/896 МБ для Высокого, Высокая VRAM 16 ГБ+ для Ультра, 128/512 МБ для Ваниллы).'
+    - Language: ChineseSimplified
+      String: '{0}: Follows the active Texture Quality preset (Safe 768/1280 MB on Low/Medium, 384/896 MB on High, High VRAM 16 GB+ Safe on Ultra, Vanilla 128/512 MB on Dynamic).'
+  SettingValue: 0
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: English
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: Spanish
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: French
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: Italian
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: Japanese
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: Polish
+      String: 'AUTO (FOLLOWS PRESET)'
+    - Language: Portuguese_Brazil
+      String: 'AUTO (SEGUE O PRESET)'
+    - Language: Russian
+      String: 'АВТО (ПО ПРЕСЕТУ)'
+    - Language: ChineseSimplified
+      String: 'AUTO (FOLLOWS PRESET)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Maximum VRAM safety margin (1024 MB reserve / 1536 MB target). Best protection against stuttering on 4-6 GB GPUs or heavy 8 GB cities.'
+    - Language: English
+      String: '{0}: Maximum VRAM safety margin (1024 MB reserve / 1536 MB target). Best protection against stuttering on 4-6 GB GPUs or heavy 8 GB cities.'
+    - Language: Spanish
+      String: '{0}: Maximum VRAM safety margin (1024 MB reserve / 1536 MB target). Best protection against stuttering on 4-6 GB GPUs or heavy 8 GB cities.'
+    - Language: French
+      String: '{0}: Maximum VRAM safety margin (1024 MB reserve / 1536 MB target). Best protection against stuttering on 4-6 GB GPUs or heavy 8 GB cities.'
+    - Language: Italian
+      String: '{0}: Maximum VRAM safety margin (1024 MB reserve / 1536 MB target). Best protection against stuttering on 4-6 GB GPUs or heavy 8 GB cities.'
+    - Language: Japanese
+      String: '{0}: Maximum VRAM safety margin (1024 MB reserve / 1536 MB target). Best protection against stuttering on 4-6 GB GPUs or heavy 8 GB cities.'
+    - Language: Polish
+      String: '{0}: Maximum VRAM safety margin (1024 MB reserve / 1536 MB target). Best protection against stuttering on 4-6 GB GPUs or heavy 8 GB cities.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Margem máxima de segurança (1024 MB livre / 1536 MB alvo). Melhor proteção contra engasgos em GPUs de 4-6 GB ou cidades pesadas em 8 GB.'
+    - Language: Russian
+      String: '{0}: Максимальный запас безопасности (резерв 1024 МБ / цель 1536 МБ). Лучшая защита от фризов на картах 4–6 ГБ и в тяжёлых городах.'
+    - Language: ChineseSimplified
+      String: '{0}: Maximum VRAM safety margin (1024 MB reserve / 1536 MB target). Best protection against stuttering on 4-6 GB GPUs or heavy 8 GB cities.'
+  SettingValue: 1
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'CONSERVATIVE (4-6 GB)'
+    - Language: English
+      String: 'CONSERVATIVE (4-6 GB)'
+    - Language: Spanish
+      String: 'CONSERVATIVE (4-6 GB)'
+    - Language: French
+      String: 'CONSERVATIVE (4-6 GB)'
+    - Language: Italian
+      String: 'CONSERVATIVE (4-6 GB)'
+    - Language: Japanese
+      String: 'CONSERVATIVE (4-6 GB)'
+    - Language: Polish
+      String: 'CONSERVATIVE (4-6 GB)'
+    - Language: Portuguese_Brazil
+      String: 'CONSERVADORA (4-6 GB)'
+    - Language: Russian
+      String: 'КОНСЕРВАТИВНАЯ (4–6 ГБ)'
+    - Language: ChineseSimplified
+      String: 'CONSERVATIVE (4-6 GB)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Tuned for 8 GB VRAM cards (768 MB reserve / 1280 MB target). Absorbs Pause/Inventory menu spikes without spilling into PCIe System RAM.'
+    - Language: English
+      String: '{0}: Tuned for 8 GB VRAM cards (768 MB reserve / 1280 MB target). Absorbs Pause/Inventory menu spikes without spilling into PCIe System RAM.'
+    - Language: Spanish
+      String: '{0}: Tuned for 8 GB VRAM cards (768 MB reserve / 1280 MB target). Absorbs Pause/Inventory menu spikes without spilling into PCIe System RAM.'
+    - Language: French
+      String: '{0}: Tuned for 8 GB VRAM cards (768 MB reserve / 1280 MB target). Absorbs Pause/Inventory menu spikes without spilling into PCIe System RAM.'
+    - Language: Italian
+      String: '{0}: Tuned for 8 GB VRAM cards (768 MB reserve / 1280 MB target). Absorbs Pause/Inventory menu spikes without spilling into PCIe System RAM.'
+    - Language: Japanese
+      String: '{0}: Tuned for 8 GB VRAM cards (768 MB reserve / 1280 MB target). Absorbs Pause/Inventory menu spikes without spilling into PCIe System RAM.'
+    - Language: Polish
+      String: '{0}: Tuned for 8 GB VRAM cards (768 MB reserve / 1280 MB target). Absorbs Pause/Inventory menu spikes without spilling into PCIe System RAM.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Calibrada para GPUs de 8 GB de VRAM (768 MB livre / 1280 MB alvo). Absorve picos de abertura de menus sem estourar para a RAM do sistema.'
+    - Language: Russian
+      String: '{0}: Настроена для видеокарт 8 ГБ (резерв 768 МБ / цель 1280 МБ). Поглощает пики меню без выгрузки в системную ОЗУ через PCIe.'
+    - Language: ChineseSimplified
+      String: '{0}: Tuned for 8 GB VRAM cards (768 MB reserve / 1280 MB target). Absorbs Pause/Inventory menu spikes without spilling into PCIe System RAM.'
+  SettingValue: 2
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'SAFE (8 GB VRAM)'
+    - Language: English
+      String: 'SAFE (8 GB VRAM)'
+    - Language: Spanish
+      String: 'SAFE (8 GB VRAM)'
+    - Language: French
+      String: 'SAFE (8 GB VRAM)'
+    - Language: Italian
+      String: 'SAFE (8 GB VRAM)'
+    - Language: Japanese
+      String: 'SAFE (8 GB VRAM)'
+    - Language: Polish
+      String: 'SAFE (8 GB VRAM)'
+    - Language: Portuguese_Brazil
+      String: 'SEGURA (8 GB VRAM)'
+    - Language: Russian
+      String: 'БЕЗОПАСНАЯ (8 ГБ VRAM)'
+    - Language: ChineseSimplified
+      String: 'SAFE (8 GB VRAM)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Tight VRAM margin (384 MB reserve / 768 MB target) with standard distance curve (~12-13 GB typical max). Great for 10-12 GB GPUs or lighter usage on larger cards.'
+    - Language: English
+      String: '{0}: Tight VRAM margin (384 MB reserve / 768 MB target) with standard distance curve (~12-13 GB typical max). Great for 10-12 GB GPUs or lighter usage on larger cards.'
+    - Language: Spanish
+      String: '{0}: Tight VRAM margin (384 MB reserve / 768 MB target) with standard distance curve (~12-13 GB typical max). Great for 10-12 GB GPUs or lighter usage on larger cards.'
+    - Language: French
+      String: '{0}: Tight VRAM margin (384 MB reserve / 768 MB target) with standard distance curve (~12-13 GB typical max). Great for 10-12 GB GPUs or lighter usage on larger cards.'
+    - Language: Italian
+      String: '{0}: Tight VRAM margin (384 MB reserve / 768 MB target) with standard distance curve (~12-13 GB typical max). Great for 10-12 GB GPUs or lighter usage on larger cards.'
+    - Language: Japanese
+      String: '{0}: Tight VRAM margin (384 MB reserve / 768 MB target) with standard distance curve (~12-13 GB typical max). Great for 10-12 GB GPUs or lighter usage on larger cards.'
+    - Language: Polish
+      String: '{0}: Tight VRAM margin (384 MB reserve / 768 MB target) with standard distance curve (~12-13 GB typical max). Great for 10-12 GB GPUs or lighter usage on larger cards.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Margem reduzida (384 MB livre / 768 MB alvo) com curva de distância padrão (~12-13 GB máx.). Ótima para GPUs de 10-12 GB ou uso moderado em placas maiores.'
+    - Language: Russian
+      String: '{0}: Небольшой запас (резерв 384 МБ / цель 768 МБ) со стандартной кривой дистанции (~12–13 ГБ макс.). Отлично подходит для карт 10–12 ГБ.'
+    - Language: ChineseSimplified
+      String: '{0}: Tight VRAM margin (384 MB reserve / 768 MB target) with standard distance curve (~12-13 GB typical max). Great for 10-12 GB GPUs or lighter usage on larger cards.'
+  SettingValue: 3
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'AGGRESSIVE (10-12 GB)'
+    - Language: English
+      String: 'AGGRESSIVE (10-12 GB)'
+    - Language: Spanish
+      String: 'AGGRESSIVE (10-12 GB)'
+    - Language: French
+      String: 'AGGRESSIVE (10-12 GB)'
+    - Language: Italian
+      String: 'AGGRESSIVE (10-12 GB)'
+    - Language: Japanese
+      String: 'AGGRESSIVE (10-12 GB)'
+    - Language: Polish
+      String: 'AGGRESSIVE (10-12 GB)'
+    - Language: Portuguese_Brazil
+      String: 'AGRESSIVA (10-12 GB)'
+    - Language: Russian
+      String: 'АГРЕССИВНАЯ (10–12 ГБ)'
+    - Language: ChineseSimplified
+      String: 'AGGRESSIVE (10-12 GB)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Ideal middle ground for 16-24 GB GPUs (384 MB reserve / 640 MB target + 2x reach curve on High/Ultra). Safely fills 14-18 GB with sharper distant textures while strictly obeying DXGI limits.'
+    - Language: English
+      String: '{0}: Ideal middle ground for 16-24 GB GPUs (384 MB reserve / 640 MB target + 2x reach curve on High/Ultra). Safely fills 14-18 GB with sharper distant textures while strictly obeying DXGI limits.'
+    - Language: Spanish
+      String: '{0}: Ideal middle ground for 16-24 GB GPUs (384 MB reserve / 640 MB target + 2x reach curve on High/Ultra). Safely fills 14-18 GB with sharper distant textures while strictly obeying DXGI limits.'
+    - Language: French
+      String: '{0}: Ideal middle ground for 16-24 GB GPUs (384 MB reserve / 640 MB target + 2x reach curve on High/Ultra). Safely fills 14-18 GB with sharper distant textures while strictly obeying DXGI limits.'
+    - Language: Italian
+      String: '{0}: Ideal middle ground for 16-24 GB GPUs (384 MB reserve / 640 MB target + 2x reach curve on High/Ultra). Safely fills 14-18 GB with sharper distant textures while strictly obeying DXGI limits.'
+    - Language: Japanese
+      String: '{0}: Ideal middle ground for 16-24 GB GPUs (384 MB reserve / 640 MB target + 2x reach curve on High/Ultra). Safely fills 14-18 GB with sharper distant textures while strictly obeying DXGI limits.'
+    - Language: Polish
+      String: '{0}: Ideal middle ground for 16-24 GB GPUs (384 MB reserve / 640 MB target + 2x reach curve on High/Ultra). Safely fills 14-18 GB with sharper distant textures while strictly obeying DXGI limits.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Meio-termo ideal para GPUs de 16-24 GB (384 MB livre / 640 MB alvo + curva 2x no Alto/Ultra). Aproveita 14-18 GB com texturas distantes mais nítidas sem estourar o limite DXGI.'
+    - Language: Russian
+      String: '{0}: Идеальная середина для видеокарт 16–24 ГБ (резерв 384 МБ / цель 640 МБ + удвоенная дальность на Высоком/Ультра). Безопасно использует 14–18 ГБ без переполнения DXGI.'
+    - Language: ChineseSimplified
+      String: '{0}: Ideal middle ground for 16-24 GB GPUs (384 MB reserve / 640 MB target + 2x reach curve on High/Ultra). Safely fills 14-18 GB with sharper distant textures while strictly obeying DXGI limits.'
+  SettingValue: 4
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'HIGH VRAM (16 GB+ SAFE)'
+    - Language: English
+      String: 'HIGH VRAM (16 GB+ SAFE)'
+    - Language: Spanish
+      String: 'HIGH VRAM (16 GB+ SAFE)'
+    - Language: French
+      String: 'HIGH VRAM (16 GB+ SAFE)'
+    - Language: Italian
+      String: 'HIGH VRAM (16 GB+ SAFE)'
+    - Language: Japanese
+      String: 'HIGH VRAM (16 GB+ SAFE)'
+    - Language: Polish
+      String: 'HIGH VRAM (16 GB+ SAFE)'
+    - Language: Portuguese_Brazil
+      String: 'ALTA VRAM (16 GB+ SEGURA)'
+    - Language: Russian
+      String: 'ВЫСОКАЯ VRAM (16 ГБ+ БЕЗОП.)'
+    - Language: ChineseSimplified
+      String: 'HIGH VRAM (16 GB+ SAFE)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Sets bIgnoreGPUBudget=1 (forces Mip 0 everywhere ignoring DXGI budget). WARNING: can overflow even 16-20 GB GPUs into 30 FPS or long hitches — use High VRAM (16 GB+ Safe) instead.'
+    - Language: English
+      String: '{0}: Sets bIgnoreGPUBudget=1 (forces Mip 0 everywhere ignoring DXGI budget). WARNING: can overflow even 16-20 GB GPUs into 30 FPS or long hitches — use High VRAM (16 GB+ Safe) instead.'
+    - Language: Spanish
+      String: '{0}: Sets bIgnoreGPUBudget=1 (forces Mip 0 everywhere ignoring DXGI budget). WARNING: can overflow even 16-20 GB GPUs into 30 FPS or long hitches — use High VRAM (16 GB+ Safe) instead.'
+    - Language: French
+      String: '{0}: Sets bIgnoreGPUBudget=1 (forces Mip 0 everywhere ignoring DXGI budget). WARNING: can overflow even 16-20 GB GPUs into 30 FPS or long hitches — use High VRAM (16 GB+ Safe) instead.'
+    - Language: Italian
+      String: '{0}: Sets bIgnoreGPUBudget=1 (forces Mip 0 everywhere ignoring DXGI budget). WARNING: can overflow even 16-20 GB GPUs into 30 FPS or long hitches — use High VRAM (16 GB+ Safe) instead.'
+    - Language: Japanese
+      String: '{0}: Sets bIgnoreGPUBudget=1 (forces Mip 0 everywhere ignoring DXGI budget). WARNING: can overflow even 16-20 GB GPUs into 30 FPS or long hitches — use High VRAM (16 GB+ Safe) instead.'
+    - Language: Polish
+      String: '{0}: Sets bIgnoreGPUBudget=1 (forces Mip 0 everywhere ignoring DXGI budget). WARNING: can overflow even 16-20 GB GPUs into 30 FPS or long hitches — use High VRAM (16 GB+ Safe) instead.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Ativa bIgnoreGPUBudget=1 (força Mip 0 em tudo ignorando o limite DXGI). AVISO: pode estourar até GPUs de 16-20 GB (30 FPS ou travamentos) — prefira Alta VRAM (16 GB+ Segura).'
+    - Language: Russian
+      String: '{0}: Включает bIgnoreGPUBudget=1 (принудительный Mip 0 везде в обход DXGI). ВНИМАНИЕ: может переполнить даже 16–20 ГБ (падение до 30 FPS/фризы) — используйте Высокую VRAM (16 ГБ+).'
+    - Language: ChineseSimplified
+      String: '{0}: Sets bIgnoreGPUBudget=1 (forces Mip 0 everywhere ignoring DXGI budget). WARNING: can overflow even 16-20 GB GPUs into 30 FPS or long hitches — use High VRAM (16 GB+ Safe) instead.'
+  SettingValue: 5
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'IGNORE LIMIT (24 GB+ / UNSAFE)'
+    - Language: English
+      String: 'IGNORE LIMIT (24 GB+ / UNSAFE)'
+    - Language: Spanish
+      String: 'IGNORE LIMIT (24 GB+ / UNSAFE)'
+    - Language: French
+      String: 'IGNORE LIMIT (24 GB+ / UNSAFE)'
+    - Language: Italian
+      String: 'IGNORE LIMIT (24 GB+ / UNSAFE)'
+    - Language: Japanese
+      String: 'IGNORE LIMIT (24 GB+ / UNSAFE)'
+    - Language: Polish
+      String: 'IGNORE LIMIT (24 GB+ / UNSAFE)'
+    - Language: Portuguese_Brazil
+      String: 'IGNORAR LIMITE (24 GB+ / RISCO)'
+    - Language: Russian
+      String: 'БЕЗ ЛИМИТА (24 ГБ+ / РИСК)'
+    - Language: ChineseSimplified
+      String: 'IGNORE LIMIT (24 GB+ / UNSAFE)'
+  RewardValue: 0

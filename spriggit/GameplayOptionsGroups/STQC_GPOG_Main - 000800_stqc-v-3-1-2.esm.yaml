@@ -1,0 +1,33 @@
+FormKey: 000800:stqc-v-3-1-2.esm
+EditorID: STQC_GPOG_Main
+FormVersion: 581
+Name:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: 'STQC - Texture Quality Control'
+  - Language: English
+    String: 'STQC - Texture Quality Control'
+  - Language: Spanish
+    String: 'STQC - Texture Quality Control'
+  - Language: French
+    String: 'STQC - Texture Quality Control'
+  - Language: Italian
+    String: 'STQC - Texture Quality Control'
+  - Language: Japanese
+    String: 'STQC - Texture Quality Control'
+  - Language: Polish
+    String: 'STQC - Texture Quality Control'
+  - Language: Portuguese_Brazil
+    String: 'STQC - Controle de Qualidade de Texturas'
+  - Language: Russian
+    String: 'STQC - Контроль качества текстур'
+  - Language: ChineseSimplified
+    String: 'STQC - Texture Quality Control'
+Options:
+  MutagenObjectType: GameplayOptionsGroupLeaf
+  GameplayOptions:
+  - 000801:stqc-v-3-1-2.esm
+  - 000802:stqc-v-3-1-2.esm
+  - 000803:stqc-v-3-1-2.esm
+  - 000804:stqc-v-3-1-2.esm

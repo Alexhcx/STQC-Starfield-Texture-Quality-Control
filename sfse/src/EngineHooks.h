@@ -1,0 +1,152 @@
+	// Copyright (C) 2026  alexhcx
+
+    //This program is free software: you can redistribute it and/or modify
+    //it under the terms of the GNU General Public License as published by
+    //the Free Software Foundation, either version 3 of the License, or
+    //(at your option) any later version.
+
+    //This program is distributed in the hope that it will be useful,
+    //but WITHOUT ANY WARRANTY; without even the implied warranty of
+    //MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    //GNU General Public License for more details.
+
+	//You should have received a copy of the GNU General Public License
+    //along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+	//Source code: https://github.com/Alexhcx/STQC-Starfield-Texture-Quality-Control
+	//Email me: ale.df.hc@gmail.com
+
+#pragma once
+
+namespace STQC
+{
+	struct DlssRuntimeInfo
+	{
+		std::uint32_t upscalingTech{ 0 };      // 1=Off, 2=CAS, 4=DLSS, 8=FSR2, 16=FSR3, 32=XeSS
+		std::uint32_t frameGenTech{ 0 };       // 0=Off, 1=DLSS-G, 2=FSR3-FG
+		bool          dlssActive{ false };
+		bool          dlssFrameGenActive{ false };
+		bool          fsr3FrameGenActive{ false };
+		bool          anyFrameGenActive{ false };     // true for DLSS-G (1) OR FSR3-FG (2)
+		bool          optiScalerDetected{ false };    // OptiScaler.dll or OptiScaler.ini in game root
+		bool          dlssModuleLoaded{ false };
+		bool          driverOverrideActive{ false };  // Loaded from ProgramData\NVIDIA\NGX\...
+		bool          isDlss4Transformer{ false };    // nvngx_dlss major >= 310 (DLSS 4 / 4.5+)
+		bool          isLegacyStreamline{ false };    // sl.dlss / sl.interposer <= 2.2.x
+		std::uint32_t dlssMajor{ 0 };
+		std::uint32_t dlssMinor{ 0 };
+		std::uint32_t dlssPatch{ 0 };
+		bool          dlssgDriverOverrideActive{ false };
+		std::uint32_t dlssgMajor{ 0 };
+		std::uint32_t dlssgMinor{ 0 };
+		std::uint32_t dlssgPatch{ 0 };
+		std::uint32_t slMajor{ 0 };
+		std::uint32_t slMinor{ 0 };
+		std::uint32_t slPatch{ 0 };
+		bool          xessModuleLoaded{ false };
+		std::uint32_t xessMajor{ 0 };
+		std::uint32_t xessMinor{ 0 };
+		std::uint32_t xessPatch{ 0 };
+
+		[[nodiscard]] constexpr const char* UpscalerName() const noexcept
+		{
+			switch (upscalingTech) {
+			case 1u:
+				return "Off";
+			case 2u:
+				return "CAS";
+			case 4u:
+				return "DLSS";
+			case 8u:
+				return "FSR2";
+			case 16u:
+				return "FSR3";
+			case 32u:
+				return "XeSS";
+			default:
+				return "Unknown";
+			}
+		}
+
+		// v3.1.1: Protect ALL temporal upscalers (DLSS/FSR2/FSR3/XeSS/OptiScaler) and active Frame Generation
+		// from Starfield's bTempMenusCanDisableUpscalers=1 menu churn (prevents libxess.dll v1.2 async-pipeline
+		// VRAM leaks as well as FSR3 and DLSS 4 / Streamline 2.2 post-menu lockups).
+		[[nodiscard]] constexpr bool NeedsOverrideProtection() const noexcept
+		{
+			return (upscalingTech > 2u) || anyFrameGenActive;
+		}
+	};
+
+	class EngineHooks
+	{
+	public:
+		// Installs native Starfield.exe hooks (with runtime byte-signature verification):
+		//  1. BA2 texture metadata capture (0x1424C2318 -> 0x1428FAF60) + BindTextureDescriptor
+		//     (0x1428F9353 / 0x1428F9608 -> 0x142A087B0) for v2.0 Smart Per-Texture Pixel Cap.
+		//  2. DegradeLevel_Calc1/2/3 hooks enforcing uniform distance curves + Smart Pixel Cap.
+		//  3. Surgical SortLODs texture-decay guard (0x142A481AD) fixing Bethesda's missing
+		//     bMenuOpen (LODState+0x38C3) check for textures so menus never decay world textures
+		//     to 0.0f while 3D preview textures (spacesuits, planets, weapons) still stream to 4K.
+		//  4. ScreenSizeBasedLOD::Tick hook (DXGI VRAM Watchdog + Hidden VRAM compensation +
+		//     DLSS Override runtime guard + cooldown refresh + fallback pause).
+		// Call in SFSE_PLUGIN_LOAD so 100% of textures loaded from boot are tracked.
+		static void Install();
+
+		// Initializes DXGI IDXGIAdapter3 VRAM monitoring & passive DLSS detector (call in kPostDataLoad).
+		static void InitWatchdog();
+
+		// Passively inspects loaded DLSS/Streamline modules (nvngx_dlss.dll / ProgramData\NVIDIA\NGX)
+		// and engine upscaler settings. Safe to call at kPostDataLoad, Apply(), and gameplay.
+		static DlssRuntimeInfo RefreshDlssRuntimeInfo(bool a_logDetails = false) noexcept;
+
+		// Returns the most recently cached passive DLSS runtime snapshot.
+		[[nodiscard]] static DlssRuntimeInfo GetCachedDlssRuntimeInfo() noexcept;
+
+		// Registers the RE::UI MenuOpenCloseEvent sink used by Menu Decay Fix / fallback Menu Lag Fix.
+		// Safe to call multiple times (registers once when RE::UI singleton becomes available).
+		static void RegisterMenuSink();
+
+		// Clears tracked open-menu state (e.g. on TESLoadGameEvent).
+		static void ResetMenuState();
+
+		// Updates the live degrade mode applied by DegradeLevel_Calc1/2/3 hooks:
+		//  - a_capTier: -1 = uniform offset mode (Vanilla/High/Ultra),
+		//                0 = 512px Smart Cap, 1 = 1K Smart Cap, 2 = 2K Smart Cap.
+		//  - a_fallbackOffset: used when a_capTier < 0, smart cap is disabled, or a handle is untracked.
+		//  - a_protectSignageOnVeryLow: when true and a_capTier == 0, signage/kiosk/billboard/poster/screen
+		//    textures stay at 1K preset quality (tier 1) instead of dropping to 512px.
+		//  - a_allowWarmOffscreenCache: when true on 16 GB+ GPUs (DXGI budget >= 13 GB), keeps off-screen
+		//    textures warm at Mip 1 (or Mip 2 under moderate load) instead of evicting to Mip 3, filling
+		//    14-17 GB smoothly and eliminating camera-turn pop-in while strictly obeying DXGI headroom.
+		static void SetDegradeMode(
+			std::int32_t a_capTier,
+			std::int32_t a_fallbackOffset,
+			bool         a_smartCapEnabled,
+			bool         a_protectSignageOnVeryLow,
+			bool         a_allowWarmOffscreenCache = false) noexcept;
+
+		// Configures the integrated Menu Decay Fix (or legacy PauseMenu fallback if surgical hook didn't match).
+		static void SetMenuLagFixConfig(bool a_enabled, std::uint32_t a_cooldownMs, bool a_debugLog) noexcept;
+
+		// Configures the automatic DXGI VRAM Watchdog (Anti-1-FPS WDDM paging relief).
+		static void SetVramWatchdogConfig(bool a_enabled, std::uint32_t a_holdMs, bool a_debugLog) noexcept;
+
+		// Configures bTempMenusCanDisableUpscalers mode (0=Off, 1=AlwaysOn, 2=Auto for DLSS Override).
+		static void SetKeepUpscalerInMenusMode(std::int32_t a_mode, bool a_currentlyEnforced) noexcept;
+
+		// Configures Emergency GPU/VRAM/RenderGraph/Upscaler Purge (manual VK hotkey, auto-lockup, DLSS strategy).
+		static void SetPurgeConfig(std::int32_t a_vkCode, bool a_autoOnLockup, std::int32_t a_dlssStrategy = 1) noexcept;
+
+		// Enables/disables the optional diagnostic Freeze Stack-Sampler background watcher.
+		static void SetFreezeStackSamplerEnabled(bool a_enabled) noexcept;
+
+		// Logs a 1-line summary of tracked textures by native resolution tier (4K+, 2K, 1K, <=512px).
+		static void LogSmartCapStats(std::string_view a_reason);
+
+		[[nodiscard]] static bool AreDegradeHooksActive() noexcept;
+		[[nodiscard]] static bool AreSmartCapHooksActive() noexcept;
+		[[nodiscard]] static bool IsMenuDecayFixActive() noexcept;
+		[[nodiscard]] static bool IsMenuLagFixActive() noexcept;
+		[[nodiscard]] static bool IsVramWatchdogActive() noexcept;
+	};
+}
