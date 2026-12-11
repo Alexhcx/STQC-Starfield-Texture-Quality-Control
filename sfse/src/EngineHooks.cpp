@@ -1990,7 +1990,8 @@ namespace STQC
 
 		// -------------------------------------------------------------------------
 		// v3.0.0NV Adjustment 1: Passive DLSS / NVIDIA Override Runtime Detector
-		// Dynamically resolves version.dll (zero static IAT) and inspects loaded
+		// Resolves the Unicode version APIs dynamically. CommonLib still imports
+		// the ANSI version APIs independently. Inspects loaded
 		// modules for nvngx_dlss.dll, ProgramData\NVIDIA\NGX\models\dlss\*.bin,
 		// and sl.dlss.dll / sl.interposer.dll.
 		// -------------------------------------------------------------------------

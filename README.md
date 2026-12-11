@@ -14,6 +14,7 @@
 - [Compatibility](#compatibility)
 - [Requirements](#requirements)
 - [Installation](#installation)
+- [Building from source](#building-from-source)
 - [Feedback & Testing Across GPUs](#feedback--testing-across-gpus)
 - [Credits](#credits)
 - [License & Source Code](#license--source-code)
@@ -34,8 +35,8 @@ Starfield does not include a real **Texture Quality** setting in its Display men
 ## Key Features
 
 - **Live Bidirectional Texture Quality Control:** Scale textures down to save VRAM (`512px`, `1K`, `2K`) or push them up (`4K Safe`, `Ultra 4K+`) live in-game — changes apply immediately and auto-save to `STQC.ini` so they take effect from boot.
-- **100% Uniform Distance Curve Across All Presets:** Uses native inline hooks on `DegradeLevel_Calc1/2/3` so every preset shares the exact same vanilla distance & screen-size curve (`12.5 / 25 / 50 / 100 m`), shifting only the final mip level cleanly. No inverted LOD distances or broken kiosks/flags/billboards.
-- **Built-in Menu Lag Fix:** Hooks `ScreenSizeBasedLOD::Tick` to pause background texture streaming while Pause, Inventory, Data, Container, Barter, StarMap, and other heavy fullscreen menus are open (with a configurable `300 ms` post-close cooldown). Automatically bypasses the pause if VRAM usage is `≥ 90%` of budget so textures can still evict immediately under pressure.
+- **Texture resolution control:** Native `DegradeLevel_Calc1/2/3` hooks adjust mip selection while retaining the vanilla LOD distances (`12.5 / 25 / 50 / 100 m`). Ultra and the high-VRAM policy can extend the screen-size curve.
+- **Built-in Menu Lag Fix:** Protects world textures from decay during menus while allowing 3D previews to stream. With the watchdog active it yields at 85% VRAM for heavy 3D previews and 93% for other menus, or earlier during emergency relief. If the decay hook is unavailable, the fallback pauses the streamer for the pause menu.
 - **Automatic DXGI VRAM Watchdog (Anti-1-FPS):** Polls `IDXGIAdapter3::QueryVideoMemoryInfo` every `250 ms` to monitor real VRAM usage against your GPU's Windows DXGI budget. If VRAM hits the budget cliff, STQC temporarily steps down texture mip levels to prevent WDDM System-RAM paging (1 FPS lock) and automatically restores your preset once VRAM recovers.
 - **Zero Vanilla Edits:** `stqc-v-3-1-2.esm` is a Light Master (ESL-flagged) plugin with zero vanilla record overrides. Localized in English, Brazilian Portuguese, Russian and the other supported locales.
 
@@ -123,7 +124,7 @@ bDebugLog = 1
 
 - **Texture Packs / Retextures (1K / 2K / 4K):** 100% compatible. STQC controls the engine's mip-streaming tiering on top of any installed texture replacers.
 - **INI Tweaks / Performance Mods:** Compatible, but STQC will take priority over the specific texture streamer INI settings it manages (`bLimitStreamer`, `uiDefaultDegradeLevel`, `fTextureDegradeScreenSize0..3`, `fLODDegradeDistance0..3`, `uiMinimumFreeBudget`, `uiUnderBudgetThresholdV2`, `fMipBiasOffset`, etc.).
-- **Starfield Version Safety:** Native hooks are verified for Starfield `1.16.244` with strict runtime byte-signature checks. If a future game update changes those bytes, STQC will safely skip native hooks (never crashing) and fall back to INI mode.
+- **Starfield version:** Native hooks target Starfield `1.16.244`. Signature mismatches disable the affected features. A new runtime still requires validation of the engine layouts and thread behavior.
 
 ---
 
