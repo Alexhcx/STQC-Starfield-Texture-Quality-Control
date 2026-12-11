@@ -21,6 +21,7 @@
 #include "PapyrusBridge.h"
 #include "TextureController.h"
 #include "Version.h"
+#include <spdlog/spdlog.h>
 
 SFSE_PLUGIN_VERSION = []() noexcept {
 	SFSE::PluginVersionData v{};
@@ -67,14 +68,15 @@ namespace
 
 		switch (a_msg->type) {
 		case SFSE::MessagingInterface::kPostDataLoad: {
-			REX::INFO("STQC: kPostDataLoad received — initializing DXGI watchdog, menu sink, loading STQC.ini, and applying startup texture profile...");
+			auto& cfg = STQC::Config::GetSingleton();
+			cfg.Load();
+			const auto settings = cfg.GetSnapshot();
+			spdlog::set_level(settings.debugLog ? spdlog::level::debug : spdlog::level::info);
 			STQC::EngineHooks::Install();
 			STQC::EngineHooks::InitWatchdog();
 			STQC::EngineHooks::RegisterMenuSink();
 
-			auto& cfg = STQC::Config::GetSingleton();
-			cfg.Load();
-			STQC::TextureController::GetSingleton().Apply(cfg.GetSnapshot(), "Boot_kPostDataLoad"sv);
+			STQC::TextureController::GetSingleton().Apply(settings, "Boot_kPostDataLoad");
 
 			if (auto* loadSrc = RE::TESLoadGameEvent::GetEventSource()) {
 				loadSrc->RegisterSink(&LoadGameSink::GetSingleton());

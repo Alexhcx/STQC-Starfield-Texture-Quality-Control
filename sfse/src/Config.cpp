@@ -18,6 +18,8 @@
 
 
 #include "Config.h"
+#include "ModulePath.h"
+#include "Version.h"
 
 namespace STQC
 {
@@ -80,7 +82,10 @@ namespace STQC
 				if (s.empty()) {
 					return a_default;
 				}
-				return std::clamp(std::stoi(s, nullptr, 0), a_min, a_max);
+				const int base = s.starts_with("0x") || s.starts_with("0X") ? 16 : 10;
+				std::size_t consumed = 0;
+				const auto value = std::stoi(s, &consumed, base);
+				return consumed == s.size() ? std::clamp(value, a_min, a_max) : a_default;
 			} catch (...) {
 				return a_default;
 			}
@@ -95,10 +100,9 @@ namespace STQC
 
 	std::filesystem::path Config::GetIniPath()
 	{
-		wchar_t buf[REX::W32::MAX_PATH]{};
-		const auto len = REX::W32::GetModuleFileNameW(REX::W32::GetCurrentModule(), buf, REX::W32::MAX_PATH);
-		if (len > 0 && len < REX::W32::MAX_PATH) {
-			return std::filesystem::path(buf).replace_extension(L".ini");
+		auto path = ModulePath(REX::W32::GetCurrentModule());
+		if (!path.empty()) {
+			return path.replace_extension(L".ini");
 		}
 		return std::filesystem::path(L"Data\\SFSE\\Plugins\\STQC.ini");
 	}
@@ -111,11 +115,16 @@ namespace STQC
 
 		std::ifstream in(iniPath);
 		if (!in.is_open()) {
-			REX::WARN("STQC: '{}' not found — using built-in 8 GB VRAM defaults.", iniPath.string());
+			REX::WARN("STQC: '{}' not found - using built-in 8 GB VRAM defaults.", PathToUtf8(iniPath));
 		} else {
 			std::string section;
 			std::string line;
+			bool firstLine = true;
 			while (std::getline(in, line)) {
+				if (firstLine && line.starts_with("\xEF\xBB\xBF")) {
+					line.erase(0, 3);
+				}
+				firstLine = false;
 				const auto commentPos = line.find_first_of(";#");
 				if (commentPos != std::string::npos) {
 					line.erase(commentPos);
@@ -187,7 +196,7 @@ namespace STQC
 
 		REX::INFO(
 			"STQC: Loaded config from '{}' (enabled={}, autoSave={}, smartCap={}, protectSignage={}, keepUpscaler={}, menuLagFix={}({}ms), vramWatchdog={}({}ms), purgeVK=0x{:X}, autoPurge={}, purgeDlssStrat={}, freezeSampler={}, quality={}, speed={}, vramPolicy={}, mipBias={})",
-			iniPath.string(),
+			PathToUtf8(iniPath),
 			loaded.enabled,
 			loaded.autoSaveFromMenu,
 			loaded.enableSmartPixelCap,
@@ -217,12 +226,12 @@ namespace STQC
 		// Vortex NTFS hardlinks stay intact and MO2 does not spawn an Overwrite shadow copy.
 		std::ofstream out(iniPath, std::ios::binary | std::ios::trunc);
 		if (!out.is_open()) {
-			REX::WARN("STQC: Failed to open '{}' for writing.", iniPath.string());
+			REX::WARN("STQC: Failed to open '{}' for writing.", PathToUtf8(iniPath));
 			return false;
 		}
 
 		out << "; ============================================================================\n"
-		    << "; STQC — Starfield Texture Quality Control v3.1.1 (SmartCap + Signage1K + 16GB+ WarmCache + EvictionGuard + Universal Upscaler/FG Guard)\n"
+		    << "; STQC - Starfield Texture Quality Control v" << Version::DISPLAY << "\n"
 		    << "; Auto-saved from Settings -> Gameplay Options so texture presets apply\n"
 		    << "; from the very first texture loaded at game boot.\n"
 		    << "; ============================================================================\n\n"
@@ -237,7 +246,7 @@ namespace STQC
 		    << "; Keep upscaler active in menus (0=Off/Vanilla native previews, 1=Always On, 2=Auto for all temporal upscalers DLSS/FSR2/FSR3/XeSS/OptiScaler [Default])\n"
 		    << "iKeepUpscalerInMenus = " << snap.keepUpscalerInMenus << "\n"
 		    << "; Surgical MenuDecayFix: restores Bethesda's missing bMenuOpen check on SortLODs textures\n"
-		    << "; (auto-yields above 93% VRAM so 3D character/starmap previews never stall)\n"
+		    << "; (yields at 85% VRAM for 3D previews and 93% for other menus)\n"
 		    << "bEnableMenuLagFix = " << (snap.enableMenuLagFix ? 1 : 0) << "\n"
 		    << "iMenuLagCooldownMs = " << snap.menuLagCooldownMs << "\n"
 		    << "; DXGI VRAM Watchdog: proportional LOCAL + NON_LOCAL (Shared RAM) overflow guard\n"
@@ -263,12 +272,12 @@ namespace STQC
 
 		out.close();
 		if (!out.good()) {
-			REX::WARN("STQC: Write error while saving '{}'.", iniPath.string());
+			REX::WARN("STQC: Write error while saving '{}'.", PathToUtf8(iniPath));
 			return false;
 		}
 
 		if (snap.debugLog) {
-			REX::INFO("STQC: Saved settings in-place to '{}'.", iniPath.string());
+			REX::INFO("STQC: Saved settings in-place to '{}'.", PathToUtf8(iniPath));
 		}
 		return true;
 	}

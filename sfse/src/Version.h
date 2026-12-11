@@ -29,5 +29,5 @@ namespace STQC::Version
 	inline constexpr std::string_view SUFFIX  = "";
 	inline constexpr std::string_view DISPLAY = "3.1.2";
 	inline constexpr std::string_view NAME    = "STQC";
-	inline constexpr std::string_view AUTHOR  = "STQC";
+	inline constexpr std::string_view AUTHOR  = "alexhcx";
 }

@@ -19,6 +19,7 @@
 #include "EngineHooks.h"
 #include "Version.h"
 #include "EngineSettings.h"
+#include "ModulePath.h"
 #include "TextureController.h"
 
 #include <algorithm>
@@ -614,7 +615,11 @@ namespace STQC
 
 			// Pass 1: Read name table and find matching file indices
 			fs.seekg(0, std::ios::end);
-			const auto fileEnd = static_cast<std::uint64_t>(fs.tellg());
+			const std::streamoff endPos = fs.tellg();
+			if (endPos <= 0) {
+				return;
+			}
+			const auto fileEnd = static_cast<std::uint64_t>(endPos);
 			if (nameTableOffset >= fileEnd) {
 				return;
 			}
@@ -678,6 +683,9 @@ namespace STQC
 				const std::uint8_t  numChunks = entryHdr[13];
 				std::uint16_t       chunkHdrSize = 0;
 				std::memcpy(&chunkHdrSize, entryHdr + 14, sizeof(chunkHdrSize));
+				if (chunkHdrSize < 24 || chunkHdrSize > 64) {
+					return;
+				}
 				const std::size_t skipBytes = static_cast<std::size_t>(numChunks) * static_cast<std::size_t>(chunkHdrSize);
 				if (skipBytes > 0) {
 					if (skipBytes <= sizeof(chunkSkipBuf)) {
@@ -703,14 +711,13 @@ namespace STQC
 			std::thread([]() {
 				const auto t0 = NowMs();
 
-				wchar_t exePathBuf[MAX_PATH]{};
-				const DWORD pathLen = GetModuleFileNameW(nullptr, exePathBuf, MAX_PATH);
-				if (pathLen == 0 || pathLen >= MAX_PATH) {
+				const auto exePath = ModulePath();
+				if (exePath.empty()) {
 					REX::WARN("STQC v2.0 Signage1K: failed to resolve Starfield.exe path for BA2 scan.");
 					return;
 				}
 
-				const std::filesystem::path dataDir = std::filesystem::path{ exePathBuf }.parent_path() / L"Data";
+				const std::filesystem::path dataDir = exePath.parent_path() / L"Data";
 				std::error_code             ec;
 				if (!std::filesystem::exists(dataDir, ec)) {
 					REX::WARN("STQC v2.0 Signage1K: Data directory not found for BA2 scan.");
@@ -1037,7 +1044,7 @@ namespace STQC
 			if (!a_ws) {
 				return out;
 			}
-			for (std::size_t i = 0; a_ws[i] != L'\0' && i < 128; ++i) {
+			for (std::size_t i = 0; i < 512 && a_ws[i] != L'\0'; ++i) {
 				const wchar_t ch = a_ws[i];
 				out.push_back((ch >= 32 && ch <= 126) ? static_cast<char>(ch) : '?');
 			}
@@ -2055,11 +2062,10 @@ namespace STQC
 
 			// Passive OptiScaler detection (handles renamed proxy DLLs like dxgi.dll/winmm.dll/nvngx.dll)
 			{
-				wchar_t exeBuf[MAX_PATH]{};
-				const DWORD exeLen = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
-				if (exeLen > 0 && exeLen < MAX_PATH) {
+				const auto exePath = ModulePath();
+				if (!exePath.empty()) {
 					std::error_code ec;
-					const auto      gameDir = std::filesystem::path(exeBuf).parent_path();
+					const auto      gameDir = exePath.parent_path();
 					if (std::filesystem::exists(gameDir / L"OptiScaler.ini", ec) ||
 					    std::filesystem::exists(gameDir / L"OptiScaler.dll", ec)) {
 						info.optiScalerDetected = true;
@@ -4250,17 +4256,8 @@ namespace STQC
 					reinterpret_cast<LPCSTR>(static_cast<std::uintptr_t>(a_addr)),
 					&hMod) &&
 			    hMod) {
-				char modPath[MAX_PATH]{};
-				const DWORD len = GetModuleFileNameA(hMod, modPath, MAX_PATH);
-				const char* baseName = "unknown";
-				if (len > 0 && len < MAX_PATH) {
-					baseName = modPath;
-					for (const char* p = modPath; *p; ++p) {
-						if (*p == '\\' || *p == '/') {
-							baseName = p + 1;
-						}
-					}
-				}
+				const auto path = ModulePath(reinterpret_cast<REX::W32::HMODULE>(hMod));
+				const auto baseName = path.empty() ? "unknown" : PathToUtf8(path.filename());
 				const auto rva = a_addr - reinterpret_cast<std::uintptr_t>(hMod);
 				return std::format("{}+0x{:08X}", baseName, rva);
 			}
