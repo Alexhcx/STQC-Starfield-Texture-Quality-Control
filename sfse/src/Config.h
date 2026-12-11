@@ -50,8 +50,8 @@ namespace STQC
 		std::int32_t purgeDlssStrategy{ 1 };
 
 		// Optional diagnostic Freeze Stack-Sampler (default OFF):
-		// When enabled, captures call stacks (Module+RVA) of Main/Streamer/Hot threads + RAM/Commit
-		// whenever active gameplay freezes for >= 1.15s so the exact stalling function is logged.
+		// Briefly suspends sampled threads to read the instruction pointer (no stack unwind).
+		// Diagnostic only: thread suspension can itself interfere with synchronization.
 		bool freezeStackSampler{ false };
 
 		// v2.0 Experimental Smart Per-Texture Pixel Cap:

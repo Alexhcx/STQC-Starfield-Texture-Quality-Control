@@ -4178,53 +4178,12 @@ namespace STQC
 
 		// =========================================================================
 		// Diagnostic Freeze Stack-Sampler (only active when bFreezeStackSampler=1)
-		// Captures Module+RVA call stacks of Main/Tick/Hot CPU threads + RAM/Commit
+		// Captures a single Module+RVA for Main/Tick/Hot CPU threads + RAM/Commit
 		// and PageFault deltas whenever active gameplay stalls >= 1.15s.
 		// =========================================================================
-		std::size_t UnwindContextFramesNoAlloc(
-			CONTEXT        a_ctx,
-			std::uint64_t* a_outFrames,
-			std::size_t    a_maxFrames) noexcept
+		std::uint64_t SampleInstructionPointer(DWORD a_tid) noexcept
 		{
-			std::size_t count = 0;
-			__try {
-				while (count < a_maxFrames && a_ctx.Rip != 0) {
-					a_outFrames[count++] = a_ctx.Rip;
-					DWORD64           imageBase = 0;
-					PRUNTIME_FUNCTION fn        = RtlLookupFunctionEntry(a_ctx.Rip, &imageBase, nullptr);
-					if (!fn) {
-						if (a_ctx.Rsp < 0x10000ULL || (a_ctx.Rsp & 7ULL) != 0) {
-							break;
-						}
-						const std::uint64_t retAddr = *reinterpret_cast<const std::uint64_t*>(a_ctx.Rsp);
-						a_ctx.Rip                   = retAddr;
-						a_ctx.Rsp += 8;
-					} else {
-						PVOID   handlerData = nullptr;
-						DWORD64 establisher = 0;
-						RtlVirtualUnwind(
-							UNW_FLAG_NHANDLER,
-							imageBase,
-							a_ctx.Rip,
-							fn,
-							&a_ctx,
-							&handlerData,
-							&establisher,
-							nullptr);
-					}
-				}
-			} __except (EXCEPTION_EXECUTE_HANDLER) {
-				// Stop cleanly if stack page was unreadable
-			}
-			return count;
-		}
-
-		std::size_t CaptureRemoteThreadStack(
-			DWORD          a_tid,
-			std::uint64_t* a_outFrames,
-			std::size_t    a_maxFrames) noexcept
-		{
-			if (a_tid == 0 || a_tid == GetCurrentThreadId() || !a_outFrames || a_maxFrames == 0) {
+			if (a_tid == 0 || a_tid == GetCurrentThreadId()) {
 				return 0;
 			}
 			HANDLE hThread = OpenThread(
@@ -4235,17 +4194,17 @@ namespace STQC
 				return 0;
 			}
 
-			std::size_t count = 0;
-			if (SuspendThread(hThread) != static_cast<DWORD>(-1)) {
-				CONTEXT ctx{};
-				ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
-				if (GetThreadContext(hThread, &ctx)) {
-					count = UnwindContextFramesNoAlloc(ctx, a_outFrames, a_maxFrames);
-				}
+			// A suspended thread may own loader/unwind locks. Resolve modules only after resume.
+			CONTEXT ctx{};
+			ctx.ContextFlags = CONTEXT_CONTROL;
+			BOOL captured = FALSE;
+			if (GetProcessIdOfThread(hThread) == GetCurrentProcessId() &&
+			    SuspendThread(hThread) != static_cast<DWORD>(-1)) {
+				captured = GetThreadContext(hThread, &ctx);
 				ResumeThread(hThread);
 			}
 			CloseHandle(hThread);
-			return count;
+			return captured ? ctx.Rip : 0;
 		}
 
 		[[nodiscard]] std::string FormatAddrModuleRva(std::uint64_t a_addr)
@@ -4369,21 +4328,8 @@ namespace STQC
 				a_mem.sysCommitLimitMB,
 				a_mem.availPhysMB);
 
-			constexpr std::size_t kMaxFrames = 14;
 			for (const auto& t : a_targets) {
-				std::uint64_t frames[kMaxFrames]{};
-				const auto    n = CaptureRemoteThreadStack(t.tid, frames, kMaxFrames);
-				std::string   chain;
-				chain.reserve(384);
-				for (std::size_t i = 0; i < n; ++i) {
-					if (i > 0) {
-						chain.append(" <- ");
-					}
-					chain.append(FormatAddrModuleRva(frames[i]));
-				}
-				if (chain.empty()) {
-					chain = "<unavailable>";
-				}
+				const auto ip = SampleInstructionPointer(t.tid);
 				REX::WARN(
 					"STQC:   [{} tid={} cpu=+{:.0f}ms (u={:.0f}/k={:.0f})] {}",
 					t.role,
@@ -4391,7 +4337,7 @@ namespace STQC
 					t.userMs + t.kernelMs,
 					t.userMs,
 					t.kernelMs,
-					chain);
+					ip ? FormatAddrModuleRva(ip) : "<unavailable>");
 			}
 		}
 
@@ -4400,7 +4346,7 @@ namespace STQC
 			const DWORD   selfTid          = GetCurrentThreadId();
 			std::uint64_t lastSampledMs    = 0;
 			std::uint64_t lastSampledTick  = 0;
-			REX::INFO("STQC: [FREEZE SAMPLER] Diagnostic stack-sampler armed (threshold=1150 ms, mainTid={}).",
+			REX::INFO("STQC: [FREEZE SAMPLER] Instruction sampler armed (threshold=1150 ms, mainTid={}).",
 				g_mainThreadId.load(std::memory_order_acquire));
 
 			for (;;) {
