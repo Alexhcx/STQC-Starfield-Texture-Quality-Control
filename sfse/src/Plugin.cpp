@@ -64,8 +64,10 @@ namespace
 			const RE::TESLoadGameEvent&,
 			RE::BSTEventSource<RE::TESLoadGameEvent>*) override
 		{
-			STQC::EngineHooks::RegisterMenuSink();
-			STQC::EngineHooks::ResetMenuState();
+			if (STQC::Config::GetSingleton().GetSnapshot().enabled) {
+				STQC::EngineHooks::RegisterMenuSink();
+				STQC::EngineHooks::ResetMenuState();
+			}
 			STQC::PapyrusBridge::ResetSyncCache();
 			STQC::PapyrusBridge::Register();
 			return RE::BSEventNotifyControl::kContinue;
@@ -80,28 +82,28 @@ namespace
 
 		switch (a_msg->type) {
 		case SFSE::MessagingInterface::kPostDataLoad: {
-			auto& cfg = STQC::Config::GetSingleton();
-			cfg.Load();
-			const auto settings = cfg.GetSnapshot();
-			spdlog::set_level(settings.debugLog ? spdlog::level::debug : spdlog::level::info);
-			STQC::EngineHooks::Install();
-			STQC::EngineHooks::InitWatchdog();
-			STQC::EngineHooks::RegisterMenuSink();
+			const auto settings = STQC::Config::GetSingleton().GetSnapshot();
+			if (settings.enabled) {
+				if (auto* quitSrc = RE::PauseMenu_QuitToDesktop::GetEventSource()) {
+					static QuitSink quitSink;
+					quitSrc->RegisterSink(&quitSink);
+				}
+				STQC::EngineHooks::InitWatchdog();
+				STQC::EngineHooks::RegisterMenuSink();
+			}
 
 			STQC::TextureController::GetSingleton().Apply(settings, "Boot_kPostDataLoad");
 
 			if (auto* loadSrc = RE::TESLoadGameEvent::GetEventSource()) {
 				loadSrc->RegisterSink(&LoadGameSink::GetSingleton());
 			}
-			if (auto* quitSrc = RE::PauseMenu_QuitToDesktop::GetEventSource()) {
-				static QuitSink quitSink;
-				quitSrc->RegisterSink(&quitSink);
-			}
 			STQC::PapyrusBridge::Register();
 		} break;
 
 		case SFSE::MessagingInterface::kPostPostDataLoad: {
-			STQC::EngineHooks::RegisterMenuSink();
+			if (STQC::Config::GetSingleton().GetSnapshot().enabled) {
+				STQC::EngineHooks::RegisterMenuSink();
+			}
 			if (!STQC::PapyrusBridge::Register()) {
 				REX::WARN("STQC: GameVM unavailable at kPostPostDataLoad; will bind on TESLoadGameEvent.");
 			}
@@ -126,9 +128,6 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 	REX::INFO("STQC: Plugin loaded (Starfield Texture Quality Control v{} SFSE Native SmartCap + Signage1K + MenuFix + Universal Upscaler/FG Guard)",
 		STQC::Version::DISPLAY);
 
-	// Install native capture & degrade hooks at plugin load so 100% of textures loaded from boot are tracked.
-	STQC::EngineHooks::Install();
-
 	if (const auto* messaging = SFSE::GetMessagingInterface()) {
 		if (!messaging->RegisterListener(OnSFSEMessage)) {
 			REX::ERROR("STQC: Failed to register SFSE messaging listener.");
@@ -139,5 +138,13 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 		return false;
 	}
 
+	// Read the INI before installing any hooks. Engine settings still wait for kPostDataLoad.
+	auto& cfg = STQC::Config::GetSingleton();
+	cfg.Load();
+	const auto settings = cfg.GetSnapshot();
+	spdlog::set_level(settings.debugLog ? spdlog::level::debug : spdlog::level::info);
+	if (settings.enabled) {
+		STQC::EngineHooks::Install();
+	}
 	return true;
 }

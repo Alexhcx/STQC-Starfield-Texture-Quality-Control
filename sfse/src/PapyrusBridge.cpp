@@ -48,6 +48,9 @@ namespace STQC::PapyrusBridge
 			std::scoped_lock lock{ g_syncMutex };
 			auto&      cfg     = Config::GetSingleton();
 			const auto previous = cfg.GetSnapshot();
+			if (!previous.enabled) {
+				return;
+			}
 			const bool changed = cfg.UpdateFromGameplayOptions(
 				a_textureQuality == -1 ? previous.textureQuality : a_textureQuality,
 				a_streamingSpeed == -1 ? previous.streamingSpeed : a_streamingSpeed,
