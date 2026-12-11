@@ -933,12 +933,21 @@ namespace STQC
 			if (!blockTablePtr) {
 				return;
 			}
-			const auto* blocks = *reinterpret_cast<const std::uint8_t* const* const*>(blockTablePtr + 0x48);
-			if (!blocks) {
+			// Mirror UpgradeTextures: bits 23..45 bound handles, +0x20 marks occupied slots.
+			const auto limits = *reinterpret_cast<const std::uint64_t*>(blockTablePtr + 0x38);
+			if (a_handle >= ((limits >> 23) & 0x7FFFFFu)) {
 				return;
 			}
 			const std::uint32_t blockIdx = a_handle >> 6;
 			const std::uint32_t slot     = a_handle & 0x3Fu;
+			const auto* occupied = *reinterpret_cast<const std::uint64_t* const*>(blockTablePtr + 0x20);
+			if (!occupied || !(occupied[blockIdx] & (1ULL << slot))) {
+				return;
+			}
+			const auto* blocks = *reinterpret_cast<const std::uint8_t* const* const*>(blockTablePtr + 0x48);
+			if (!blocks) {
+				return;
+			}
 			const auto*         block    = blocks[blockIdx];
 			if (!block) {
 				return;
@@ -3589,8 +3598,30 @@ namespace STQC
 			return reinterpret_cast<std::uintptr_t>(mem);
 		}
 
+		// Only for verified 5-byte direct calls/jumps. Publish before redirecting the site.
+		template <class Fn>
+		Fn OriginalTarget(std::uintptr_t a_site) noexcept
+		{
+			std::int32_t displacement;
+			std::memcpy(&displacement, reinterpret_cast<const void*>(a_site + 1), sizeof(displacement));
+			return reinterpret_cast<Fn>(a_site + 5 + displacement);
+		}
+
 		bool InstallSmartCapCaptureHooks(std::uintptr_t a_base)
 		{
+			static constexpr std::uint8_t kTableLoad[] = {
+				0x48, 0x8B, 0x2D, 0x46, 0x23, 0x7B, 0x03
+			};
+			static_assert(0x02A488DB + sizeof(kTableLoad) + 0x037B2346 == kRvaTexBlockTable);
+			static constexpr std::uint8_t kHandleLimit[] = {
+				0x48, 0x8B, 0x45, 0x38, 0x48, 0xC1, 0xE8, 0x17, 0x25, 0xFF, 0xFF, 0x7F, 0x00
+			};
+			static constexpr std::uint8_t kSlotMap[] = {
+				0x48, 0x8B, 0x45, 0x20, 0x83, 0xE1, 0x3F, 0x49, 0xC1, 0xE9, 0x06
+			};
+			static constexpr std::uint8_t kBlockLoad[] = {
+				0x48, 0x8B, 0x45, 0x48, 0x44, 0x8B, 0xC1, 0x4A, 0x8B, 0x14, 0xC8
+			};
 			static constexpr std::uint8_t kExpBA2Commit[] = { 0xE8, 0x43, 0x8C, 0x43, 0x00 };  // call 0x1428FAF60
 			static constexpr std::uint8_t kExpBind1[]     = { 0xE8, 0x58, 0xF4, 0x10, 0x00 };  // call 0x142A087B0
 			static constexpr std::uint8_t kExpBind2[]     = { 0xE8, 0xA3, 0xF1, 0x10, 0x00 };  // call 0x142A087B0
@@ -3599,7 +3630,11 @@ namespace STQC
 			const auto addrBind1 = a_base + kRvaBindTexCall1;
 			const auto addrBind2 = a_base + kRvaBindTexCall2;
 
-			if (!VerifyBytes(addrBA2, kExpBA2Commit) ||
+			if (!VerifyBytes(a_base + 0x02A488DB, kTableLoad) ||
+			    !VerifyBytes(a_base + 0x02A48931, kHandleLimit) ||
+			    !VerifyBytes(a_base + 0x02A48961, kSlotMap) ||
+			    !VerifyBytes(a_base + 0x02A48985, kBlockLoad) ||
+			    !VerifyBytes(addrBA2, kExpBA2Commit) ||
 			    !VerifyBytes(addrBind1, kExpBind1) ||
 			    !VerifyBytes(addrBind2, kExpBind2)) {
 				REX::WARN("STQC: Starfield.exe signature mismatch for SmartCap capture hooks — falling back to uniform offset mode.");
@@ -3611,6 +3646,9 @@ namespace STQC
 				g_ba2MetaByTexId.reserve(16384);
 			}
 
+			g_origBA2Commit    = OriginalTarget<BA2CommitFn>(addrBA2);
+			g_origBindTexDesc1 = OriginalTarget<BindTexDescFn>(addrBind1);
+			g_origBindTexDesc2 = OriginalTarget<BindTexDescFn>(addrBind2);
 			auto& tramp   = REL::GetTrampoline();
 			const auto o0 = tramp.write_call<5>(addrBA2, &Hook_BA2Commit);
 			const auto o1 = tramp.write_call<5>(addrBind1, &Hook_BindTexDesc1);
@@ -3620,10 +3658,6 @@ namespace STQC
 				REX::ERROR("STQC: Failed to install SmartCap capture CALL5 hooks.");
 				return false;
 			}
-
-			g_origBA2Commit    = reinterpret_cast<BA2CommitFn>(o0);
-			g_origBindTexDesc1 = reinterpret_cast<BindTexDescFn>(o1);
-			g_origBindTexDesc2 = reinterpret_cast<BindTexDescFn>(o2);
 
 			REX::INFO("STQC: Installed v2.0 SmartCap capture hooks (BA2Commit @ 0x{:X}, BindTexDesc @ 0x{:X}).", o0, o1);
 			return true;
@@ -4083,6 +4117,12 @@ namespace STQC
 				0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B
 			};
 
+			// Body checks include both allocator calls to the same engine spinlock.
+			static constexpr std::uint8_t kPrioLock[] = { 0x48, 0x8B, 0xCB, 0xE8, 0xCB, 0x12, 0x84, 0xFD };
+			static constexpr std::uint8_t kReleaseLock[] = { 0x48, 0x8B, 0xCB, 0xE8, 0x13, 0x11, 0x84, 0xFD };
+			static constexpr std::uint8_t kSpinLoop[] = { 0x8B, 0x03, 0x33, 0xFF, 0x90, 0x85, 0xC0, 0x74, 0xD9 };
+			static constexpr std::uint8_t kPoolBody[] = { 0x45, 0x33, 0xE4, 0x41, 0x8B, 0xDC, 0x48, 0x85, 0xD2, 0x74, 0x1E };
+			static constexpr std::uint8_t kFlushBody[] = { 0x4C, 0x89, 0xAD, 0xA0, 0, 0, 0, 0x41, 0xBC, 1, 0, 0, 0 };
 			const auto addrEndCtx      = a_base + kRvaEndOfFrameTrimCtx;
 			const auto addrEndCall     = a_base + kRvaEndOfFrameTrimCall;
 			const auto addrInvRG       = a_base + kRvaInvalidateRenderGraphs;
@@ -4094,6 +4134,11 @@ namespace STQC
 			const auto addrSpinAcquire = a_base + kRvaSpinlockAcquire;
 
 			if (!g_renderCorePtr ||
+			    !VerifyBytes(addrSetPrio + 0x3D, kPrioLock) ||
+			    !VerifyBytes(addrRelEmpty + 0x35, kReleaseLock) ||
+			    !VerifyBytes(addrSpinAcquire + 0x2F, kSpinLoop) ||
+			    !VerifyBytes(addrRGPurge + 0x38, kPoolBody) ||
+			    !VerifyBytes(addrFlushQ + 0x34, kFlushBody) ||
 			    !VerifyBytes(addrEndCtx, kExpEndOfFrameCtx) ||
 			    !VerifyBytes(addrInvRG, kExpInvalidateRG) ||
 			    !VerifyBytes(addrRGPurge, kExpRGPoolPurge) ||
@@ -4123,13 +4168,13 @@ namespace STQC
 			g_blockReleaseEmpty      = reinterpret_cast<BlockReleaseEmptyFn>(addrRelEmpty);
 			g_spinlockAcquire        = reinterpret_cast<SpinlockAcquireFn>(addrSpinAcquire);
 
+			g_origEndOfFrameTrim = OriginalTarget<EndOfFrameTrimFn>(addrEndCall);
 			const auto origTarget = REL::GetTrampoline().write_call<5>(addrEndCall, &Hook_EndOfFrameTrim);
 			if (!origTarget) {
 				REX::ERROR("STQC: Failed to install v3.1.2 Render-Thread EndOfFrame CALL5 hook.");
 				return false;
 			}
 
-			g_origEndOfFrameTrim = reinterpret_cast<EndOfFrameTrimFn>(origTarget);
 			REX::INFO(
 				"STQC: Installed v3.1.2 Render-Thread Deep VRAM Purge & WDDM Residency hook (EndOfFrameTrim @ 0x{:X}, RGPoolPurge @ 0x{:X}, FlushQueues @ 0x{:X}, wake={}).",
 				origTarget,
@@ -4154,13 +4199,13 @@ namespace STQC
 				return false;
 			}
 
+			g_origScreenSizeTick = OriginalTarget<ScreenSizeTickFn>(addrThunkJmp);
 			const auto origTarget = REL::GetTrampoline().write_jmp<5>(addrThunkJmp, &Hook_ScreenSizeBasedLOD_Tick);
 			if (!origTarget) {
 				REX::ERROR("STQC: Failed to install ScreenSizeBasedLOD::Tick JMP5 hook.");
 				return false;
 			}
 
-			g_origScreenSizeTick = reinterpret_cast<ScreenSizeTickFn>(origTarget);
 			REX::INFO("STQC: Installed MenuLagFix/Watchdog hook on ScreenSizeBasedLOD::Tick (orig @ 0x{:X}).", origTarget);
 			return true;
 		}
