@@ -1856,16 +1856,18 @@ namespace STQC
 			if (reqSeq != doneSeq) {
 				// Defer rather than waiting for a tick which may itself need the render thread.
 				std::unique_lock gate{ g_streamerGate, std::try_to_lock };
-				if (!gate.owns_lock()) {
+				if (!gate.owns_lock() ||
+				    reqSeq != g_rtPurgeReqSeq.load(std::memory_order_acquire) ||
+				    reqSeq == g_rtPurgeDoneSeq.load(std::memory_order_acquire)) {
 					return;
 				}
 				const auto label = g_rtPurgeLabel.load(std::memory_order_acquire);
 				const auto vramBefore = QueryDxgiVram();
 				RtPurgeStats stats{};
 				ExecuteRenderThreadDeepPurgeSEH(stats);
-				gate.unlock();
 				PublishPoolSnapshot(stats.after);
 				g_rtPurgeDoneSeq.store(reqSeq, std::memory_order_release);
+				gate.unlock();
 				const auto vramAfter = QueryDxgiVram();
 
 				REX::INFO(
@@ -2967,8 +2969,14 @@ namespace STQC
 			if (g_purgePendingMainTasks.load(std::memory_order_acquire) > 0u && elapsed < 4000ULL) {
 				return;
 			}
-			if (IsRenderThreadPurgePending() && (now - g_purgeRtWaitStartMs) < 3500ULL) {
-				return;
+			if (IsRenderThreadPurgePending()) {
+				if ((now - g_purgeRtWaitStartMs) < 3500ULL) {
+					return;
+				}
+				// The tick owns the shared gate: this request cannot be executing.
+				// Retire it before changing stages so it cannot run after the reset.
+				g_rtPurgeDoneSeq.store(g_rtPurgeReqSeq.load(std::memory_order_acquire), std::memory_order_release);
+				REX::WARN("STQC: Timed out waiting for render-thread purge; skipped this pass.");
 			}
 
 			++g_purgeStageTicks;
@@ -3007,7 +3015,7 @@ namespace STQC
 
 				if (flushReady) {
 					// v3.1.2 Pass 1: Run Render-Thread Deep Purge (GPU queue flush + DeferredRelease drain +
-					// RenderGraphResourcePool::PurgeAll + zero-grace empty-slab destruction + WDDM re-promotion)
+					// RenderGraphResourcePool::PurgeAll + zero-grace empty-slab destruction + residency hints)
 					// BEFORE Stage 2 resets the upscaler so all freed texture/FG/RG slabs are reclaimed immediately.
 					if (g_rtPurgeHookInstalled.load(std::memory_order_acquire) && !g_purgeStageRtDone) {
 						g_purgeStageRtDone = true;
@@ -3075,7 +3083,7 @@ namespace STQC
 
 				if ((elapsed >= minStage2Ms && g_purgeStageTicks >= minStage2Ticks) ||
 				    (elapsed >= 3500ULL && g_purgeStageTicks >= 3u)) {
-					// v3.1.2 Pass 2: Drain the destroyed upscaler/CAS RenderGraph slabs & re-promote
+					// v3.1.2 Pass 2: Drain the destroyed upscaler/CAS RenderGraph slabs & reprioritize
 					// surviving heaps right BEFORE Stage 3 recreates DLSS/FSR/XeSS in clean VRAM.
 					if (g_rtPurgeHookInstalled.load(std::memory_order_acquire) && !g_purgeStageRtDone) {
 						g_purgeStageRtDone = true;
@@ -3346,13 +3354,14 @@ namespace STQC
 				}
 			}
 
-			HealCorruptPendingEvictFast(tickNow);
-			PollVramWatchdog();
-			PollEmergencyPurge(autoPurgeReady, lastTickGap);
-			PollFgDamper(tickNow);
-			RefreshMenuDecayCooldownFlag();
-
 			std::shared_lock gate{ g_streamerGate, std::try_to_lock };
+			if (gate.owns_lock()) {
+				HealCorruptPendingEvictFast(tickNow);
+				PollVramWatchdog();
+				PollEmergencyPurge(autoPurgeReady, lastTickGap);
+				PollFgDamper(tickNow);
+				RefreshMenuDecayCooldownFlag();
+			}
 			if (!gate.owns_lock() || ShouldPauseStreamer()) {
 				if (gate.owns_lock()) {
 					g_skippedTicks.fetch_add(1, std::memory_order_relaxed);
