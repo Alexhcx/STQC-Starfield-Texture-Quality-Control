@@ -227,7 +227,7 @@ namespace STQC
 		std::uint64_t             g_purgeStartSharedMB{ 0 };
 		bool                      g_purgeStageRtDone{ false };
 		std::uint64_t             g_purgeRtWaitStartMs{ 0 };
-		const char*               g_rtPurgeLabel{ "Purge" };
+		std::atomic<const char*>  g_rtPurgeLabel{ "Purge" };
 
 		// v3.1.2 Render-Thread End-of-Frame Deep VRAM Purge & WDDM Residency Recovery
 		// Verified against Starfield.exe v1.16.244 signatures before binding/hooking.
@@ -253,7 +253,7 @@ namespace STQC
 		std::atomic<bool>          g_rtPurgeHookInstalled{ false };
 		std::atomic<std::uint32_t> g_rtPurgeReqSeq{ 0 };
 		std::atomic<std::uint32_t> g_rtPurgeDoneSeq{ 0 };
-		std::atomic<bool>          g_rtPurgeInProgress{ false };
+		std::shared_mutex          g_streamerGate;
 		std::atomic<std::uint64_t> g_lastProactivePrioBoostMs{ 0 };
 		std::atomic<std::uint64_t> g_lastReservedLocalBytes{ 0 };
 
@@ -1260,6 +1260,22 @@ namespace STQC
 			bool          valid{ false };
 		};
 
+		// Only the render thread walks engine pools. Never hold this lock during an engine call.
+		std::mutex g_poolSnapshotMutex;
+		GpuPoolTelemetry g_poolSnapshot{};
+
+		GpuPoolTelemetry GetPoolSnapshot()
+		{
+			std::scoped_lock lock{ g_poolSnapshotMutex };
+			return g_poolSnapshot;
+		}
+
+		void PublishPoolSnapshot(const GpuPoolTelemetry& a_snapshot)
+		{
+			std::scoped_lock lock{ g_poolSnapshotMutex };
+			g_poolSnapshot = a_snapshot;
+		}
+
 		struct RtPurgeStats
 		{
 			GpuPoolTelemetry before{};
@@ -1268,9 +1284,6 @@ namespace STQC
 			std::uint32_t    slAllocators{ 0 };
 			std::uint32_t    gpuMgrAllocators{ 0 };
 			std::uint32_t    prioRaisedHeaps{ 0 };
-			std::uint32_t    promotedDedHeaps{ 0 };
-			HRESULT          evictHr{ S_OK };
-			HRESULT          makeResHr{ S_OK };
 			bool             rgPurged{ false };
 			bool             ok{ false };
 		};
@@ -1454,14 +1467,10 @@ namespace STQC
 		void CollectBlockAllocatorHeapsSEH(
 			std::uint8_t*            a_alloc,
 			D3D12_RESIDENCY_PRIORITY a_priority,
-			bool                     a_collectDedicatedForPromote,
 			ID3D12Pageable**         a_prioHeaps,
 			D3D12_RESIDENCY_PRIORITY* a_prioVals,
 			std::uint32_t&           a_prioCount,
-			std::uint32_t            a_prioMax,
-			ID3D12Pageable**         a_dedHeaps,
-			std::uint32_t&           a_dedCount,
-			std::uint32_t            a_dedMax) noexcept
+			std::uint32_t            a_prioMax) noexcept
 		{
 			if (!a_alloc) {
 				return;
@@ -1521,22 +1530,6 @@ namespace STQC
 								a_prioVals[a_prioCount]  = a_priority;
 								++a_prioCount;
 								keptRef = true;
-							}
-
-							// For dedicated (kind == 2) Render-Thread-exclusive slabs, also queue for
-							// balanced 1:1 Evict + MakeResident WDDM re-promotion out of System RAM.
-							if (a_collectDedicatedForPromote && kind == 2u && a_dedCount < a_dedMax) {
-								bool dupDed = false;
-								for (std::uint32_t k = 0; k < a_dedCount; ++k) {
-									if (a_dedHeaps[k] == verified) {
-										dupDed = true;
-										break;
-									}
-								}
-								if (!dupDed) {
-									verified->AddRef();
-									a_dedHeaps[a_dedCount++] = verified;
-								}
 							}
 
 							if (!keptRef) {
@@ -1634,8 +1627,6 @@ namespace STQC
 			ID3D12Pageable*          prioHeaps[512]{};
 			D3D12_RESIDENCY_PRIORITY prioVals[512]{};
 			std::uint32_t            prioCount    = 0;
-			ID3D12Pageable*          dedHeaps[256]{};
-			std::uint32_t            dedCount     = 0;
 
 			__try {
 				const auto* renderCore = *g_renderCorePtr;
@@ -1701,14 +1692,10 @@ namespace STQC
 									CollectBlockAllocatorHeapsSEH(
 										*holder,
 										D3D12_RESIDENCY_PRIORITY_HIGH,
-										true,
 										prioHeaps,
 										prioVals,
 										prioCount,
-										512u,
-										dedHeaps,
-										dedCount,
-										256u);
+										512u);
 								}
 							}
 						}
@@ -1733,14 +1720,10 @@ namespace STQC
 								CollectBlockAllocatorHeapsSEH(
 									*holder,
 									D3D12_RESIDENCY_PRIORITY_HIGH,
-									true,
 									prioHeaps,
 									prioVals,
 									prioCount,
-									512u,
-									dedHeaps,
-									dedCount,
-									256u);
+									512u);
 							}
 						}
 					}
@@ -1754,14 +1737,10 @@ namespace STQC
 					CollectBlockAllocatorHeapsSEH(
 						alloc438,
 						D3D12_RESIDENCY_PRIORITY_HIGH,
-						false,
 						prioHeaps,
 						prioVals,
 						prioCount,
-						512u,
-						dedHeaps,
-						dedCount,
-						256u);
+						512u);
 				}
 
 				const auto* gpuMgr = *reinterpret_cast<const std::uint8_t* const*>(devWrap + 0x430);
@@ -1774,40 +1753,20 @@ namespace STQC
 							CollectBlockAllocatorHeapsSEH(
 								blk,
 								D3D12_RESIDENCY_PRIORITY_NORMAL,
-								false,
 								prioHeaps,
 								prioVals,
 								prioCount,
-								512u,
-								dedHeaps,
-								dedCount,
-								256u);
+								512u);
 						}
 					}
 				}
 
-				// Step 5: Elevate residency priority via ID3D12Device1::SetResidencyPriority AND run
-				// balanced 1:1 Evict -> MakeResident on Render-Thread-exclusive dedicated heaps while GPU is
-				// idle to force WDDM VidMm to migrate demoted LOCAL pages out of System RAM back to VRAM.
+				// Step 5: Priority hints only. STQC cannot guarantee re-residency of engine-owned heaps.
 				auto* rawDev = *reinterpret_cast<IUnknown* const*>(devWrap + 0x418);
 				if (rawDev && SUCCEEDED(rawDev->QueryInterface(__uuidof(ID3D12Device1), reinterpret_cast<void**>(&dev1))) && dev1) {
 					if (prioCount > 0) {
 						if (SUCCEEDED(dev1->SetResidencyPriority(prioCount, prioHeaps, prioVals))) {
 							a_out.prioRaisedHeaps = prioCount;
-						}
-					}
-					for (std::uint32_t i = 0; i < dedCount; ++i) {
-						ID3D12Pageable* p = dedHeaps[i];
-						const HRESULT hrEv = dev1->Evict(1, &p);
-						if (SUCCEEDED(hrEv)) {
-							const HRESULT hrMr = dev1->MakeResident(1, &p);
-							if (SUCCEEDED(hrMr)) {
-								++a_out.promotedDedHeaps;
-							} else {
-								a_out.makeResHr = hrMr;
-							}
-						} else {
-							a_out.evictHr = hrEv;
 						}
 					}
 				}
@@ -1820,11 +1779,6 @@ namespace STQC
 				slMapLock.Unlock();
 			}
 
-			for (std::uint32_t i = 0; i < dedCount; ++i) {
-				if (dedHeaps[i]) {
-					dedHeaps[i]->Release();
-				}
-			}
 			for (std::uint32_t i = 0; i < prioCount; ++i) {
 				if (prioHeaps[i]) {
 					prioHeaps[i]->Release();
@@ -1859,17 +1813,23 @@ namespace STQC
 			const auto reqSeq  = g_rtPurgeReqSeq.load(std::memory_order_acquire);
 			const auto doneSeq = g_rtPurgeDoneSeq.load(std::memory_order_relaxed);
 			if (reqSeq != doneSeq) {
+				// Defer rather than waiting for a tick which may itself need the render thread.
+				std::unique_lock gate{ g_streamerGate, std::try_to_lock };
+				if (!gate.owns_lock()) {
+					return;
+				}
+				const auto label = g_rtPurgeLabel.load(std::memory_order_acquire);
 				const auto vramBefore = QueryDxgiVram();
-				g_rtPurgeInProgress.store(true, std::memory_order_release);
 				RtPurgeStats stats{};
 				ExecuteRenderThreadDeepPurgeSEH(stats);
-				g_rtPurgeInProgress.store(false, std::memory_order_release);
+				gate.unlock();
+				PublishPoolSnapshot(stats.after);
 				g_rtPurgeDoneSeq.store(reqSeq, std::memory_order_release);
 				const auto vramAfter = QueryDxgiVram();
 
 				REX::INFO(
-					"STQC: [RT-PURGE {}] ok={} rgPurged={} | Local {}->{} MB (Budget {} MB, {}%) | Shared {}->{} MB | d3d12ma {}/{} -> {}/{} MB | rgSlabs {}({}MB)->{}({}MB) slSlabs {}({}MB)->{}({}MB) gmSlabs {}({}MB)->{}({}MB) | prioUp={} promotedDed={} (ev=0x{:X} mr=0x{:X})",
-					g_rtPurgeLabel ? g_rtPurgeLabel : "Purge",
+					"STQC: [RT-PURGE {}] ok={} rgPurged={} | Local {}->{} MB (Budget {} MB, {}%) | Shared {}->{} MB | d3d12ma {}/{} -> {}/{} MB | rgSlabs {}({}MB)->{}({}MB) slSlabs {}({}MB)->{}({}MB) gmSlabs {}({}MB)->{}({}MB) | prioUp={}",
+					label,
 					stats.ok,
 					stats.rgPurged,
 					vramBefore.localUsageMB,
@@ -1894,10 +1854,7 @@ namespace STQC
 					stats.before.gpuMgrMB,
 					stats.after.gpuMgrSlabs,
 					stats.after.gpuMgrMB,
-					stats.prioRaisedHeaps,
-					stats.promotedDedHeaps,
-					static_cast<std::uint32_t>(stats.evictHr),
-					static_cast<std::uint32_t>(stats.makeResHr));
+					stats.prioRaisedHeaps);
 				return;
 			}
 
@@ -1912,6 +1869,14 @@ namespace STQC
 				if (last == 0 || (now - last) >= 5000ULL) {
 					g_lastProactivePrioBoostMs.store(now, std::memory_order_relaxed);
 					BoostHotSlabsResidencySEH();
+					static std::uint64_t lastSample = 0;
+					if (g_vramWatchdogDebugLog.load(std::memory_order_relaxed) &&
+					    (lastSample == 0 || now - lastSample >= 30000ULL)) {
+						GpuPoolTelemetry sample{};
+						ReadGpuPoolTelemetrySEH(sample);
+						PublishPoolSnapshot(sample);
+						lastSample = now;
+					}
 				}
 			}
 		}
@@ -2915,8 +2880,7 @@ namespace STQC
 
 			const auto vram = QueryDxgiVram();
 			const auto eng  = ReadEngineBudgetSnapshot();
-			GpuPoolTelemetry pools{};
-			ReadGpuPoolTelemetrySEH(pools);
+			const auto pools = GetPoolSnapshot();
 			REX::INFO(
 				"STQC: [EMERGENCY PURGE] Complete! Local {} -> {} MB (Budget {} MB, {}%) | Shared {} -> {} MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | state={} pendingEvict={} MB — textures streaming back to active preset.",
 				g_purgeStartLocalMB,
@@ -3389,8 +3353,9 @@ namespace STQC
 			PollFgDamper(tickNow);
 			RefreshMenuDecayCooldownFlag();
 
-			if (g_rtPurgeInProgress.load(std::memory_order_acquire) || ShouldPauseStreamer()) {
-				if (!g_rtPurgeInProgress.load(std::memory_order_relaxed)) {
+			std::shared_lock gate{ g_streamerGate, std::try_to_lock };
+			if (!gate.owns_lock() || ShouldPauseStreamer()) {
+				if (gate.owns_lock()) {
 					g_skippedTicks.fetch_add(1, std::memory_order_relaxed);
 				}
 				// CRITICAL: mirror the epilogue of 0x142A4BAE0 so the streamer's
@@ -4753,8 +4718,7 @@ namespace STQC
 			(tier == 1) ? "1K" : "2K";
 		const auto        vram      = QueryDxgiVram();
 		const auto        eng       = ReadEngineBudgetSnapshot();
-		GpuPoolTelemetry  pools{};
-		ReadGpuPoolTelemetrySEH(pools);
+		const auto        pools     = GetPoolSnapshot();
 		const auto        dlss      = GetCachedDlssRuntimeInfo();
 		const std::int32_t warmDeg  = g_offscreenMaxDeg.load(std::memory_order_relaxed);
 		const char*       warmLabel =
