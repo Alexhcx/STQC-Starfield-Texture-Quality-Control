@@ -7,7 +7,8 @@
 param(
     [ValidateSet("Release", "RelWithDebInfo", "Debug")]
     [string]$Configuration = "RelWithDebInfo",
-    [switch]$Clean
+    [switch]$Clean,
+    [switch]$CheckConfig
 )
 
 $ErrorActionPreference = "Stop"
@@ -48,6 +49,7 @@ if ($ninjaExe) { Write-Host "[STQC] Ninja: $ninjaExe" -ForegroundColor Cyan }
 
 $tempBat = Join-Path $env:TEMP "stqc_$([guid]::NewGuid()).bat"
 $generator = '-A x64'
+$targets = if ($CheckConfig) { 'stage_stqc check_config' } else { 'stage_stqc' }
 if ($ninjaExe) {
     $generator = "-G Ninja -DCMAKE_BUILD_TYPE=$Configuration -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`""
 }
@@ -57,7 +59,7 @@ chcp 65001 >nul
 set "VSLANG=1033"
 call "$vcvars" || exit /b 1
 "$cmakeExe" -S "$sfseDir" -B "$buildDir" $generator -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded || exit /b 1
-"$cmakeExe" --build "$buildDir" --config $Configuration --target stage_stqc --parallel || exit /b 1
+"$cmakeExe" --build "$buildDir" --config $Configuration --target $targets --parallel || exit /b 1
 "@
 
 [IO.File]::WriteAllText($tempBat, $batContent + "`r`n", [Text.UTF8Encoding]::new($false))

@@ -164,6 +164,8 @@ The archive uses the standard `Data\` root layout and works out of the box with 
 
 Use Windows PowerShell 5.1 or PowerShell 7, Git, CMake 3.26+, and Visual Studio with the x64 C++ desktop workload and Windows SDK. `.\build-sfse.ps1` builds just the DLL. CMake fetches pinned dependencies; for an offline build set `STQC_EXTERN_DIR` before the first configuration to a directory containing `spdlog` and `CommonLibSF` (including `lib/commonlib-shared`). Use `-Clean` when switching dependency roots.
 
+Use `.\build-sfse.ps1 -CheckConfig` on NTFS to exercise INI parsing, concurrent saves and hardlink preservation without launching the game.
+
 For the full package install the Starfield Creation Kit tools, extract the base Papyrus sources and `Starfield_Papyrus_Flags.flg` together, and install Spriggit CLI with support for `Spriggit.Yaml.Starfield` 0.41.0. Put the .NET SDK on `PATH` (`dotnet --list-sdks` must list an SDK). Example:
 
 ```powershell

@@ -178,3 +178,13 @@ add_custom_target(stage_stqc ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/STQC.ini" "${STQC_STAGE_DIR}/STQC.ini"
     COMMENT "Staging STQC.dll and STQC.ini to ${STQC_STAGE_DIR}"
 )
+
+# Opt-in: runs against a disposable INI beside the test executable, without Starfield.
+add_executable(stqc_config_test EXCLUDE_FROM_ALL tests/ConfigRoundTrip.cpp src/Config.cpp)
+target_include_directories(stqc_config_test PRIVATE src)
+target_precompile_headers(stqc_config_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/PCH.h")
+target_link_libraries(stqc_config_test PRIVATE commonlibsf)
+add_custom_target(check_config
+    COMMAND $<TARGET_FILE:stqc_config_test>
+    DEPENDS stqc_config_test
+    VERBATIM)
