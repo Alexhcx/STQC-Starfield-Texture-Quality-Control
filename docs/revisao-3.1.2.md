@@ -19,9 +19,12 @@ Papyrus Compiler 4.7.0.5 e Spriggit 0.41.0.
    temporária pode chegar depois da transição de estágio. O timeout da thread
    de renderização agora cancela pedidos pendentes; a fila principal é distinta.
    Testar atrasos em FG e upscaler antes de alterar o protocolo de confirmação.
-3. **Média — encerramento e diagnóstico (C5/C6).** O evento
-   `PauseMenu_QuitToDesktop` sinaliza e aguarda os trabalhos. Não há evidência
-   de que toda forma de saída passe por esse evento. O sampler opcional ainda
+3. **Média — encerramento e diagnóstico (C5/C6).** A CommonLibSF fixada no
+   build declara `PauseMenu_QuitToDesktop::GetEventSource` com ID 0. O primeiro
+   hotfix tentou resolvê-lo em `kPostDataLoad`, causando `REL/IDDB.cpp(459)`.
+   O hotfix 2 exclui essa chamada na compilação quando o ID é zero. Nessa
+   versão, os trabalhos não recebem a sinalização de saída pelo menu.
+   O sampler opcional ainda
    suspende brevemente a thread para ler o endereço da instrução. Não faz
    unwind durante a suspensão. A referência DXGI é mantida até o fim do processo
    para evitar `Release` sob o loader lock.

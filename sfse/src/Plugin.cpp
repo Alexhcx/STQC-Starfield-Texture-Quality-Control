@@ -42,6 +42,12 @@ namespace
 	class QuitSink final : public RE::BSTEventSink<RE::PauseMenu_QuitToDesktop>
 	{
 	public:
+		static QuitSink& GetSingleton() noexcept
+		{
+			static QuitSink instance;
+			return instance;
+		}
+
 		RE::BSEventNotifyControl ProcessEvent(
 			const RE::PauseMenu_QuitToDesktop&,
 			RE::BSTEventSource<RE::PauseMenu_QuitToDesktop>*) override
@@ -84,9 +90,14 @@ namespace
 		case SFSE::MessagingInterface::kPostDataLoad: {
 			const auto settings = STQC::Config::GetSingleton().GetSnapshot();
 			if (settings.enabled) {
-				if (auto* quitSrc = RE::PauseMenu_QuitToDesktop::GetEventSource()) {
-					static QuitSink quitSink;
-					quitSrc->RegisterSink(&quitSink);
+				// CommonLibSF uses ID 0 for unavailable events. Resolving it is fatal
+				// inside GetEventSource(), before we can check the returned pointer.
+				if constexpr (RE::ID::PauseMenu_QuitToDesktop::GetEventSource.id() != 0) {
+					if (auto* quitSrc = RE::PauseMenu_QuitToDesktop::GetEventSource()) {
+						quitSrc->RegisterSink(&QuitSink::GetSingleton());
+					}
+				} else {
+					REX::INFO("STQC: QuitToDesktop event unavailable in CommonLibSF; skipping optional listener.");
 				}
 				STQC::EngineHooks::InitWatchdog();
 				STQC::EngineHooks::RegisterMenuSink();
@@ -94,6 +105,8 @@ namespace
 
 			STQC::TextureController::GetSingleton().Apply(settings, "Boot_kPostDataLoad");
 
+			static_assert(RE::ID::TESLoadGameEvent::GetEventSource.id() != 0,
+				"STQC requires a CommonLibSF mapping for TESLoadGameEvent");
 			if (auto* loadSrc = RE::TESLoadGameEvent::GetEventSource()) {
 				loadSrc->RegisterSink(&LoadGameSink::GetSingleton());
 			}
