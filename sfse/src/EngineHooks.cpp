@@ -166,7 +166,11 @@ namespace STQC
 		// populated from both Data\*.ba2 DX10 indexes (async boot scan) and live BSResource::ID::GenerateFromPath
 		std::shared_mutex                           g_protectedIdMutex;
 		std::unordered_set<TexIdKey, TexIdHash>     g_protectedTexIds;
-		std::atomic<bool>                           g_ba2ScanStarted{ false };
+		// Owned until the game's quit event. Never join workers from DLL_PROCESS_DETACH.
+		std::mutex g_workerMutex;
+		std::atomic<bool> g_stopping{ false };
+		PTP_WORK g_ba2Work = nullptr;
+		PTP_WORK g_samplerWork = nullptr;
 		std::atomic<bool>                           g_bsResIdHookInstalled{ false };
 		std::atomic<std::uint32_t>                  g_ba2ProtectedIndexed{ 0 };
 		std::atomic<std::uint32_t>                  g_runtimeProtectedIndexed{ 0 };
@@ -313,7 +317,9 @@ namespace STQC
 		// DXGI VRAM Watchdog state (polls IDXGIAdapter3::QueryVideoMemoryInfo every 250 ms)
 		constexpr std::uint64_t               kVramPollIntervalMs = 250;
 		std::once_flag                        g_dxgiInitOnce;
-		Microsoft::WRL::ComPtr<IDXGIAdapter3> g_dxgiAdapter3;
+		// Process lifetime, published once via g_dxgiReady. Hooks can still read this
+		// after the UI quit event; never call DXGI Release under the DLL loader lock.
+		IDXGIAdapter3* g_dxgiAdapter3 = nullptr;
 		std::atomic<bool>                     g_dxgiReady{ false };
 		std::atomic<bool>                     g_vramWatchdogEnabled{ true };
 		std::atomic<bool>                     g_vramWatchdogDebugLog{ true };
@@ -345,7 +351,6 @@ namespace STQC
 
 		// Diagnostic Freeze Stack-Sampler state (off by default unless bFreezeStackSampler=1)
 		std::atomic<bool>               g_freezeSamplerEnabled{ false };
-		std::atomic<bool>               g_freezeSamplerStarted{ false };
 		std::atomic<DWORD>              g_mainThreadId{ 0 };
 		std::atomic<DWORD>              g_lastTickThreadId{ 0 };
 
@@ -702,13 +707,23 @@ namespace STQC
 			}
 		}
 
-		void StartBA2SignageScanAsync()
+		void StartWorker(PTP_WORK& a_work, PTP_WORK_CALLBACK a_callback) noexcept
 		{
-			if (g_ba2ScanStarted.exchange(true, std::memory_order_acq_rel)) {
+			std::scoped_lock lock{ g_workerMutex };
+			if (a_work || g_stopping.load(std::memory_order_acquire)) {
 				return;
 			}
+			a_work = CreateThreadpoolWork(a_callback, nullptr, nullptr);
+			if (a_work) {
+				SubmitThreadpoolWork(a_work);
+			} else {
+				REX::WARN("STQC: Failed to schedule background work ({}).", GetLastError());
+			}
+		}
 
-			std::thread([]() {
+		void CALLBACK ScanSignage(PTP_CALLBACK_INSTANCE, void*, PTP_WORK) noexcept
+		{
+			try {
 				const auto t0 = NowMs();
 
 				const auto exePath = ModulePath();
@@ -729,6 +744,9 @@ namespace STQC
 				std::uint32_t scannedArchives = 0;
 
 				for (const auto& entry : std::filesystem::directory_iterator(dataDir, ec)) {
+					if (g_stopping.load(std::memory_order_acquire)) {
+						return;
+					}
 					if (ec) {
 						break;
 					}
@@ -757,6 +775,9 @@ namespace STQC
 					ScanSingleBA2ForSignage(path, collected);
 				}
 
+				if (g_stopping.load(std::memory_order_acquire)) {
+					return;
+				}
 				std::uint32_t inserted = 0;
 				{
 					std::unique_lock lock{ g_protectedIdMutex };
@@ -790,7 +811,9 @@ namespace STQC
 					collected.size(),
 					inserted,
 					retroTagged);
-			}).detach();
+			} catch (const std::exception& e) {
+				REX::WARN("STQC: BA2 signage scan interrupted: {}", e.what());
+			}
 		}
 
 		// -------------------------------------------------------------------------
@@ -1119,7 +1142,7 @@ namespace STQC
 					return;
 				}
 
-				g_dxgiAdapter3 = bestAdapter;
+				g_dxgiAdapter3 = bestAdapter.Detach();
 				g_dxgiReady.store(true, std::memory_order_release);
 
 				DXGI_QUERY_VIDEO_MEMORY_INFO localInfo{};
@@ -4329,6 +4352,9 @@ namespace STQC
 				a_mem.availPhysMB);
 
 			for (const auto& t : a_targets) {
+				if (g_stopping.load(std::memory_order_acquire) || !g_freezeSamplerEnabled.load(std::memory_order_acquire)) {
+					return;
+				}
 				const auto ip = SampleInstructionPointer(t.tid);
 				REX::WARN(
 					"STQC:   [{} tid={} cpu=+{:.0f}ms (u={:.0f}/k={:.0f})] {}",
@@ -4349,10 +4375,11 @@ namespace STQC
 			REX::INFO("STQC: [FREEZE SAMPLER] Instruction sampler armed (threshold=1150 ms, mainTid={}).",
 				g_mainThreadId.load(std::memory_order_acquire));
 
-			for (;;) {
+			while (!g_stopping.load(std::memory_order_acquire)) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
-				if (!g_freezeSamplerEnabled.load(std::memory_order_acquire) ||
+				if (g_stopping.load(std::memory_order_acquire) ||
+				    !g_freezeSamplerEnabled.load(std::memory_order_acquire) ||
 				    !g_dxgiReady.load(std::memory_order_acquire)) {
 					continue;
 				}
@@ -4382,7 +4409,9 @@ namespace STQC
 				std::this_thread::sleep_for(std::chrono::milliseconds(150));
 
 				// Confirm the freeze is still active after the 150 ms CPU measurement window
-				if (g_lastTickMs.load(std::memory_order_relaxed) != lastTick ||
+				if (g_stopping.load(std::memory_order_acquire) ||
+				    !g_freezeSamplerEnabled.load(std::memory_order_acquire) ||
+				    g_lastTickMs.load(std::memory_order_relaxed) != lastTick ||
 				    g_isLoadingMenuOpen.load(std::memory_order_acquire) ||
 				    g_isMainMenuOpen.load(std::memory_order_acquire) ||
 				    g_isMenuPaused.load(std::memory_order_acquire)) {
@@ -4453,7 +4482,9 @@ namespace STQC
 
 				// Optional Pass2 (+450 ms) if freeze is still ongoing to distinguish spinning vs waiting
 				std::this_thread::sleep_for(std::chrono::milliseconds(450));
-				if (g_lastTickMs.load(std::memory_order_relaxed) == lastTick &&
+				if (!g_stopping.load(std::memory_order_acquire) &&
+				    g_freezeSamplerEnabled.load(std::memory_order_acquire) &&
+				    g_lastTickMs.load(std::memory_order_relaxed) == lastTick &&
 				    !g_isLoadingMenuOpen.load(std::memory_order_acquire) &&
 				    !g_isMainMenuOpen.load(std::memory_order_acquire) &&
 				    !g_isMenuPaused.load(std::memory_order_acquire)) {
@@ -4506,11 +4537,10 @@ namespace STQC
 
 	void EngineHooks::InitWatchdog()
 	{
-		// Start async Data\*.ba2 signage/kiosk index scan here at kPostDataLoad (outside
-		// SFSE_PLUGIN_LOAD) to avoid spawning detached OS threads during Wine/Proton DLL init.
+		// Start background work at kPostDataLoad, outside Wine/Proton DLL init.
 		if (g_smartCapHooksInstalled.load(std::memory_order_acquire) &&
 		    g_degradeHooksInstalled.load(std::memory_order_acquire)) {
-			StartBA2SignageScanAsync();
+			StartWorker(g_ba2Work, ScanSignage);
 		}
 		EnsureDxgiAdapter();
 		(void)RefreshDlssRuntimeInfoImpl(true);
@@ -4635,11 +4665,31 @@ namespace STQC
 	void EngineHooks::SetFreezeStackSamplerEnabled(bool a_enabled) noexcept
 	{
 		g_freezeSamplerEnabled.store(a_enabled, std::memory_order_release);
-		if (a_enabled && !g_freezeSamplerStarted.exchange(true, std::memory_order_acq_rel)) {
-			try {
-				std::thread(FreezeSamplerThreadProc).detach();
-			} catch (...) {
-				g_freezeSamplerStarted.store(false, std::memory_order_release);
+		if (a_enabled) {
+			StartWorker(g_samplerWork, [](PTP_CALLBACK_INSTANCE instance, void*, PTP_WORK) noexcept {
+				CallbackMayRunLong(instance);
+				try {
+					FreezeSamplerThreadProc();
+				} catch (const std::exception& e) {
+					REX::WARN("STQC: Freeze sampler stopped: {}", e.what());
+				}
+			});
+		}
+	}
+
+	void EngineHooks::StopBackgroundWork() noexcept
+	{
+		PTP_WORK workers[2]{};
+		{
+			std::scoped_lock lock{ g_workerMutex };
+			g_stopping.store(true, std::memory_order_release);
+			workers[0] = std::exchange(g_samplerWork, nullptr);
+			workers[1] = std::exchange(g_ba2Work, nullptr);
+		}
+		for (auto* work : workers) {
+			if (work) {
+				WaitForThreadpoolWorkCallbacks(work, TRUE);
+				CloseThreadpoolWork(work);
 			}
 		}
 	}

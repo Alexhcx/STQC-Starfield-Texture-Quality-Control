@@ -95,6 +95,7 @@ namespace STQC
 
 		// Initializes DXGI IDXGIAdapter3 VRAM monitoring & passive DLSS detector (call in kPostDataLoad).
 		static void InitWatchdog();
+		static void StopBackgroundWork() noexcept;
 
 		// Passively inspects loaded DLSS/Streamline modules (nvngx_dlss.dll / ProgramData\NVIDIA\NGX)
 		// and engine upscaler settings. Safe to call at kPostDataLoad, Apply(), and gameplay.

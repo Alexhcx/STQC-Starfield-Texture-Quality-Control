@@ -39,6 +39,18 @@ SFSE_PLUGIN_VERSION = []() noexcept {
 
 namespace
 {
+	class QuitSink final : public RE::BSTEventSink<RE::PauseMenu_QuitToDesktop>
+	{
+	public:
+		RE::BSEventNotifyControl ProcessEvent(
+			const RE::PauseMenu_QuitToDesktop&,
+			RE::BSTEventSource<RE::PauseMenu_QuitToDesktop>*) override
+		{
+			STQC::EngineHooks::StopBackgroundWork();
+			return RE::BSEventNotifyControl::kContinue;
+		}
+	};
+
 	class LoadGameSink final : public RE::BSTEventSink<RE::TESLoadGameEvent>
 	{
 	public:
@@ -80,6 +92,10 @@ namespace
 
 			if (auto* loadSrc = RE::TESLoadGameEvent::GetEventSource()) {
 				loadSrc->RegisterSink(&LoadGameSink::GetSingleton());
+			}
+			if (auto* quitSrc = RE::PauseMenu_QuitToDesktop::GetEventSource()) {
+				static QuitSink quitSink;
+				quitSrc->RegisterSink(&quitSink);
 			}
 			STQC::PapyrusBridge::Register();
 		} break;
