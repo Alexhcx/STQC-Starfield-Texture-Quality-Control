@@ -10,14 +10,19 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$PluginName = "stqc-v-3-1-2"
+    [ValidatePattern('^[A-Za-z0-9_-]+$')]
+    [string]$PluginName = "stqc-v-3-1-2",
+    [string]$OutputDir
 )
 
 $ErrorActionPreference = "Stop"
 
 $modRoot = $PSScriptRoot
-$srcDir  = Join-Path $modRoot "src"
+$srcDir  = if ($OutputDir) { $OutputDir } else { Join-Path $modRoot "spriggit" }
 $modKey  = "${PluginName}.esm"
+$header = Get-Content (Join-Path $modRoot 'sfse\src\Version.h') -Raw -Encoding UTF8
+if ($header -notmatch 'DISPLAY\s*=\s*"([^"]+)"') { throw "Missing Version::DISPLAY" }
+$version = $Matches[1]
 
 $allLanguages = @(
     "German",
@@ -121,13 +126,11 @@ function Write-GameplayOption {
 }
 
 # ---------------------------------------------------------------------------
-# 0. Clean generated folders
+# 0. Overwrite only generated records. Never delete user-created YAML.
 # ---------------------------------------------------------------------------
-foreach ($dir in @("GameplayOptions", "GameplayOptionsGroups", "Messages", "Quests")) {
-    $p = Join-Path $srcDir $dir
-    if (Test-Path $p) {
-        Remove-Item -Path $p -Recurse -Force
-    }
+$meta = Join-Path $srcDir "spriggit-meta.json"
+if ((Test-Path $meta) -and (Get-Content $meta -Raw | ConvertFrom-Json).ModKey -cne $modKey) {
+    throw "Different ModKey in $srcDir. Use -OutputDir for an alternate plugin name."
 }
 
 # ---------------------------------------------------------------------------
@@ -155,8 +158,8 @@ ModHeader:
   - Light
   Version: 1
   FormVersion: 581
-  Author: STQC
-  Description: Starfield Texture Quality Control v3.1.2 (SFSE Native SmartCap + Signage1K + 16GB+ Safe + DXGI VRAM Watchdog + RenderThread Deep Purge & WDDM Guard)
+  Author: alexhcx
+  Description: Starfield Texture Quality Control v$version (SFSE Native SmartCap + Signage1K + 16GB+ Safe + DXGI VRAM Watchdog + RenderThread Deep Purge & WDDM Guard)
   MasterReferences:
   - Master: Starfield.esm
 "@
@@ -253,7 +256,7 @@ Write-GameplayOption `
 
 # ---------------------------------------------------------------------------
 # 4. Gameplay Option 2: Streaming Speed (000802)
-#    Default = 0 (AUTO — resolves to +128 / -512 MB/iter on 1K/2K 8 GB presets)
+#    Default = 0 (AUTO — Low +64/-512, Medium +48/-512 MB/iter)
 # ---------------------------------------------------------------------------
 Write-GameplayOption `
     -FormIdHex "000802" `
@@ -261,9 +264,9 @@ Write-GameplayOption `
     -NameEn "STQC: Texture Streaming Speed" `
     -NamePt "STQC: Velocidade de Streaming" `
     -NameRu "STQC: Скорость стриминга текстур" `
-    -DescHeaderEn "Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset." `
-    -DescHeaderPt "Define quantos megabytes de textura o streamer pode carregar ou liberar por ciclo (vanilla usa 34 MB). Em AUTO, o padrão 1K (6-8 GB) usa +128 MB para subir e -512 MB de evacuação rápida." `
-    -DescHeaderRu "Задаёт объём текстур (в МБ), который стример может загрузить или выгрузить за цикл (в оригинале 34 МБ). В режиме АВТО профиль 1K (6–8 ГБ) использует +128 МБ на загрузку и -512 МБ на быструю выгрузку." `
+    -DescHeaderEn "Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +64 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset." `
+    -DescHeaderPt "Define quantos megabytes de textura o streamer pode carregar ou liberar por ciclo (vanilla usa 34 MB). Em AUTO, o padrão 1K (6-8 GB) usa +64 MB para subir e -512 MB de evacuação rápida." `
+    -DescHeaderRu "Задаёт объём текстур (в МБ), который стример может загрузить или выгрузить за цикл (в оригинале 34 МБ). В режиме АВТО профиль 1K (6–8 ГБ) использует +64 МБ на загрузку и -512 МБ на быструю выгрузку." `
     -DefaultVal 0 `
     -Choices @(
         @{

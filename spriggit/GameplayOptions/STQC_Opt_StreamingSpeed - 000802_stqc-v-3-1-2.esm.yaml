@@ -29,7 +29,7 @@ Description:
   Values:
   - Language: German
     String: >-
-      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +64 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
 
       {0}
 
@@ -42,7 +42,7 @@ Description:
       {4}
   - Language: English
     String: >-
-      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +64 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
 
       {0}
 
@@ -55,7 +55,7 @@ Description:
       {4}
   - Language: Spanish
     String: >-
-      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +64 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
 
       {0}
 
@@ -68,7 +68,7 @@ Description:
       {4}
   - Language: French
     String: >-
-      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +64 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
 
       {0}
 
@@ -81,7 +81,7 @@ Description:
       {4}
   - Language: Italian
     String: >-
-      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +64 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
 
       {0}
 
@@ -94,7 +94,7 @@ Description:
       {4}
   - Language: Japanese
     String: >-
-      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +64 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
 
       {0}
 
@@ -107,7 +107,7 @@ Description:
       {4}
   - Language: Polish
     String: >-
-      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +64 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
 
       {0}
 
@@ -120,7 +120,7 @@ Description:
       {4}
   - Language: Portuguese_Brazil
     String: >-
-      Define quantos megabytes de textura o streamer pode carregar ou liberar por ciclo (vanilla usa 34 MB). Em AUTO, o padrão 1K (6-8 GB) usa +128 MB para subir e -512 MB de evacuação rápida.
+      Define quantos megabytes de textura o streamer pode carregar ou liberar por ciclo (vanilla usa 34 MB). Em AUTO, o padrão 1K (6-8 GB) usa +64 MB para subir e -512 MB de evacuação rápida.
 
       {0}
 
@@ -133,7 +133,7 @@ Description:
       {4}
   - Language: Russian
     String: >-
-      Задаёт объём текстур (в МБ), который стример может загрузить или выгрузить за цикл (в оригинале 34 МБ). В режиме АВТО профиль 1K (6–8 ГБ) использует +128 МБ на загрузку и -512 МБ на быструю выгрузку.
+      Задаёт объём текстур (в МБ), который стример может загрузить или выгрузить за цикл (в оригинале 34 МБ). В режиме АВТО профиль 1K (6–8 ГБ) использует +64 МБ на загрузку и -512 МБ на быструю выгрузку.
 
       {0}
 
@@ -146,7 +146,7 @@ Description:
       {4}
   - Language: ChineseSimplified
     String: >-
-      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +128 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
+      Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +64 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset.
 
       {0}
 
