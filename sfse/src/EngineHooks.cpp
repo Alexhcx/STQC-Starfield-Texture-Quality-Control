@@ -2796,8 +2796,9 @@ namespace STQC
 					vram.localUsageMB >= vram.localBudgetMB &&
 					engBefore.pendingEvictBytes > 0;
 				if (corrupt || hardOverBudget) {
-					(void)_InterlockedExchange64(g_pendingEvictPtr, 0);
-					clearedPending = true;
+					// Do not erase fresh eviction accounting published since the snapshot.
+					clearedPending = _InterlockedCompareExchange64(g_pendingEvictPtr, 0,
+						engBefore.pendingEvictBytes) == engBefore.pendingEvictBytes;
 				}
 			}
 			if (g_purgeOrigIgnoreBudget) {
