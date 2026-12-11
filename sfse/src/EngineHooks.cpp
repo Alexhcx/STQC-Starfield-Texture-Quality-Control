@@ -18,6 +18,8 @@
 
 #include "EngineHooks.h"
 #include "Version.h"
+#include "EngineSettings.h"
+#include "TextureController.h"
 
 #include <algorithm>
 #include <chrono>
@@ -261,7 +263,6 @@ namespace STQC
 		// Temporarily caps texture streaming burst (+34/-128 MB/iter) while DLSS-G re-initializes
 		// after closing PauseMenu/InventoryMenu (1.2s) or finishing a 4-stage Purge (2.0s) so
 		// 300-600 MB texture evictions never collide with DLSS-G swapchain/OF reallocation.
-		std::mutex                 g_fgDamperMutex;
 		std::atomic<std::uint64_t> g_fgDamperUntilMs{ 0 };
 		bool                       g_fgDamperActive{ false };
 		std::uint32_t              g_fgDamperOrigMaxInc{ 64 };
@@ -274,7 +275,7 @@ namespace STQC
 		std::atomic<bool>         g_dlssInitialLogEmitted{ false };
 		std::atomic<std::uint64_t> g_lastDlssRefreshMs{ 0 };
 		std::atomic<std::int32_t> g_keepUpscalerMode{ 2 };       // 0=Off, 1=AlwaysOn, 2=Auto
-		std::atomic<bool>         g_stqcForcedKeepUpscaler{ false };
+		bool g_restoreMenuUpscaler{ false };  // g_vramMutex; only restore a setting we changed
 
 		// v3.1.1 Native DisplaySettingSync callback (0x14083CF60) for real live FG/Upscaler teardown
 		// Invoked on Starfield's Main Thread via SFSE::GetTaskInterface()->AddTask() so uiFrameGenerationTech
@@ -1917,43 +1918,6 @@ namespace STQC
 			}
 		}
 
-		[[nodiscard]] RE::Setting* FindEngineSettingHook(std::string_view a_key) noexcept
-		{
-			if (auto* ini = RE::INISettingCollection::GetSingleton()) {
-				if (auto* s = ini->GetSetting(a_key)) {
-					return s;
-				}
-			}
-			if (auto* pref = RE::INIPrefSettingCollection::GetSingleton()) {
-				if (auto* s = pref->GetSetting(a_key)) {
-					return s;
-				}
-			}
-			return nullptr;
-		}
-
-		template <class T>
-		[[nodiscard]] T ReadEngineSettingHook(std::string_view a_key, T a_default) noexcept
-		{
-			if (auto* s = FindEngineSettingHook(a_key)) {
-				if (s->Is<T>()) {
-					return s->GetValue(a_default);
-				}
-			}
-			return a_default;
-		}
-
-		template <class T>
-		bool WriteEngineSettingHook(std::string_view a_key, T a_value) noexcept
-		{
-			if (auto* s = FindEngineSettingHook(a_key)) {
-				if (s->Is<T>()) {
-					return s->SetValue(a_value);
-				}
-			}
-			return false;
-		}
-
 		// v3.1.1: Writes a Display INI setting AND invokes Starfield's real OnDisplaySettingChanged
 		// callback (0x14083CF60) atomically on Starfield's Main Thread via SFSE::TaskInterface.
 		// Required because Starfield's per-frame loop never re-reads uiFrameGenerationTech:Display
@@ -1962,7 +1926,7 @@ namespace STQC
 		template <class T>
 		bool WriteDisplaySettingAndNotify(std::string_view a_key, T a_value) noexcept
 		{
-			auto* s = FindEngineSettingHook(a_key);
+			auto* s = FindEngineSetting(a_key);
 			if (!s || !s->Is<T>()) {
 				return false;
 			}
@@ -1983,6 +1947,9 @@ namespace STQC
 
 		void RestoreWatchdogIgnoreBudgetIfNeeded() noexcept
 		{
+			if (g_purgeBoost.load(std::memory_order_relaxed) != 0) {
+				return;
+			}
 			if (g_watchdogSuspendedIgnoreBudget.exchange(false, std::memory_order_acq_rel)) {
 				WriteEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, true);
 			}
@@ -2289,6 +2256,23 @@ namespace STQC
 			return info;
 		}
 
+		bool UpdateMenuUpscalerLocked(bool a_keep) noexcept
+		{
+			constexpr auto key = "bTempMenusCanDisableUpscalers:Display"sv;
+			if (a_keep) {
+				if (!ReadEngineSettingHook(key, true)) {
+					return true;
+				}
+				if (WriteEngineSettingHook(key, false)) {
+					g_restoreMenuUpscaler = true;
+					return true;
+				}
+			} else if (g_restoreMenuUpscaler && WriteEngineSettingHook(key, true)) {
+				g_restoreMenuUpscaler = false;
+			}
+			return false;
+		}
+
 		// Re-checks lazily loaded DLSS/NGX override modules during gameplay and enforces
 		// Auto KeepUpscalerInMenus (Adjustment #2) as soon as DLSS 4 / Driver Override loads.
 		void PollDlssAutoGuard(std::uint64_t a_now) noexcept
@@ -2331,29 +2315,7 @@ namespace STQC
 			}
 			const auto updated = RefreshDlssRuntimeInfoImpl(false);
 			if (g_keepUpscalerMode.load(std::memory_order_relaxed) == 2) {
-				const bool shouldForce = updated.NeedsOverrideProtection();
-				const bool wasForced   = g_stqcForcedKeepUpscaler.load(std::memory_order_acquire);
-				if (shouldForce && !wasForced) {
-					if (WriteEngineSettingHook<bool>("bTempMenusCanDisableUpscalers:Display"sv, false)) {
-						g_stqcForcedKeepUpscaler.store(true, std::memory_order_release);
-						REX::INFO(
-							"STQC v{}: [Upscaler Auto-Guard] Active temporal upscaler/FG detected ({}, tech={}, fg={}) -> enforced bTempMenusCanDisableUpscalers=0 to prevent post-menu context churn & VRAM leaks.",
-							Version::DISPLAY,
-							updated.UpscalerName(),
-							updated.upscalingTech,
-							updated.frameGenTech);
-					}
-				} else if (!shouldForce && wasForced) {
-					if (WriteEngineSettingHook<bool>("bTempMenusCanDisableUpscalers:Display"sv, true)) {
-						g_stqcForcedKeepUpscaler.store(false, std::memory_order_release);
-						REX::INFO(
-							"STQC v{}: [Upscaler Auto-Guard] No temporal upscaler/FG active ({}, tech={}, fg={}) -> restored vanilla bTempMenusCanDisableUpscalers=1.",
-							Version::DISPLAY,
-							updated.UpscalerName(),
-							updated.upscalingTech,
-							updated.frameGenTech);
-					}
-				}
+				UpdateMenuUpscalerLocked(updated.NeedsOverrideProtection());
 			}
 		}
 
@@ -2413,6 +2375,13 @@ namespace STQC
 						static_cast<int>(a_engState));
 				}
 			}
+		}
+
+		void RefreshDecayGateLocked() noexcept
+		{
+			g_surgicalDecayEnabled = g_menuLagFixEnabled.load(std::memory_order_relaxed) &&
+				!g_menuDecayYielding.load(std::memory_order_relaxed) &&
+				g_purgeBoost.load(std::memory_order_relaxed) == 0;
 		}
 
 		void PollVramWatchdog() noexcept
@@ -2504,6 +2473,10 @@ namespace STQC
 			const auto engSnap  = ReadEngineBudgetSnapshot();
 			const auto engState = engSnap.valid ? engSnap.budgetState : static_cast<std::uint8_t>(1);
 			PollDlssAutoGuard(now);
+			std::unique_lock budgetLock{ g_purgeMutex, std::try_to_lock };
+			if (!budgetLock.owns_lock()) {
+				return;
+			}
 
 			if (!g_vramWatchdogEnabled.load(std::memory_order_relaxed)) {
 				g_panicBoost.store(0, std::memory_order_relaxed);
@@ -2516,7 +2489,7 @@ namespace STQC
 				const bool          nowYielding   = (pct >= yieldEnterPct);
 				g_menuDecayYielding.store(nowYielding, std::memory_order_release);
 				const bool purgeActive = g_purgeBoost.load(std::memory_order_relaxed) > 0;
-				g_surgicalDecayEnabled = (g_menuLagFixEnabled.load(std::memory_order_relaxed) && !nowYielding && !purgeActive) ? 1 : 0;
+				RefreshDecayGateLocked();
 				UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, 0, purgeActive);
 				return;
 			}
@@ -2656,7 +2629,7 @@ namespace STQC
 				}
 			}
 			const bool purgeActive = g_purgeBoost.load(std::memory_order_relaxed) > 0;
-			g_surgicalDecayEnabled = (g_menuLagFixEnabled.load(std::memory_order_relaxed) && !nowYielding && !purgeActive) ? 1 : 0;
+			RefreshDecayGateLocked();
 			UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, currentBoost, purgeActive);
 		}
 
@@ -2673,7 +2646,6 @@ namespace STQC
 
 		void RestoreFgDamperIfActive() noexcept
 		{
-			std::scoped_lock lock{ g_fgDamperMutex };
 			g_fgDamperUntilMs.store(0, std::memory_order_release);
 			if (g_fgDamperActive) {
 				WriteEngineSettingHook<std::uint32_t>("uiMaximumIncreasePerIterationScreenSize:Textures"sv, g_fgDamperOrigMaxInc);
@@ -2682,25 +2654,14 @@ namespace STQC
 			}
 		}
 
-		void CancelFgDamperWithoutRestore() noexcept
-		{
-			std::scoped_lock lock{ g_fgDamperMutex };
-			g_fgDamperUntilMs.store(0, std::memory_order_release);
-			g_fgDamperActive = false;
-		}
-
 		void PollFgDamper(std::uint64_t a_now) noexcept
 		{
-			if (g_purgeBoost.load(std::memory_order_relaxed) > 0) {
-				return;
-			}
-			const auto until = g_fgDamperUntilMs.load(std::memory_order_acquire);
-			if (until == 0 && !g_fgDamperActive) {
+			if (!g_fgDamperUntilMs.load(std::memory_order_acquire)) {
 				return;
 			}
 
-			std::unique_lock lock{ g_fgDamperMutex, std::try_to_lock };
-			if (!lock.owns_lock()) {
+			std::unique_lock lock{ g_purgeMutex, std::try_to_lock };
+			if (!lock.owns_lock() || g_purgeStage != PurgeStage::Idle) {
 				return;
 			}
 
@@ -2819,7 +2780,7 @@ namespace STQC
 			}
 
 			g_purgeBoost.store(6, std::memory_order_relaxed);
-			g_surgicalDecayEnabled = 0;
+			RefreshDecayGateLocked();
 			g_consecutiveSlowTicks.store(0, std::memory_order_relaxed);
 			WriteEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, 2048u);
 			const bool rtPurgeReady = g_rtPurgeHookInstalled.load(std::memory_order_acquire);
@@ -2872,8 +2833,7 @@ namespace STQC
 				RestoreWatchdogIgnoreBudgetIfNeeded();
 			}
 
-			const bool yielding    = g_menuDecayYielding.load(std::memory_order_acquire);
-			g_surgicalDecayEnabled = (g_menuLagFixEnabled.load(std::memory_order_relaxed) && !yielding) ? 1 : 0;
+			RefreshDecayGateLocked();
 
 			g_purgeStage        = PurgeStage::Idle;
 			g_purgeStageRtDone  = false;
@@ -2935,12 +2895,13 @@ namespace STQC
 			const auto now = NowMs();
 
 			if (g_purgeStage == PurgeStage::Idle) {
+				const std::int32_t vk = g_purgeHotkeyVK.load(std::memory_order_relaxed);
 				if (g_isLoadingMenuOpen.load(std::memory_order_acquire)) {
+					g_purgeKeyWasDown = vk > 0 && (GetAsyncKeyState(vk) & 0x8000) != 0;
 					return;
 				}
 
 				// 1. Check manual hotkey (3s cooldown)
-				const std::int32_t vk = g_purgeHotkeyVK.load(std::memory_order_relaxed);
 				if (vk > 0 && vk <= 255) {
 					if (!IsGameWindowForeground()) {
 						(void)GetAsyncKeyState(vk);
@@ -2948,8 +2909,7 @@ namespace STQC
 					} else {
 						const SHORT keyState   = GetAsyncKeyState(vk);
 						const bool  isDown     = (keyState & 0x8000) != 0;
-						const bool  wasPressed = (keyState & 0x0001) != 0;
-						const bool  trigger    = !g_purgeKeyWasDown && (isDown || wasPressed);
+						const bool  trigger    = !g_purgeKeyWasDown && isDown;
 						g_purgeKeyWasDown      = isDown;
 
 						if (trigger && (g_lastPurgeFinishMs == 0 || (now - g_lastPurgeFinishMs) >= 3000ULL)) {
@@ -4666,14 +4626,36 @@ namespace STQC
 		if (!a_allowWarmOffscreenCache) {
 			g_offscreenMaxDeg.store(kOffscreenWarmOff, std::memory_order_relaxed);
 		}
-		// User/profile explicitly applied bIgnoreGPUBudget — do not let Watchdog revert it later.
+	}
+
+	std::uint32_t EngineHooks::ApplyStreamingBudget(const EngineTextureProfile& a_profile) noexcept
+	{
+		std::scoped_lock lock{ g_purgeMutex };
+		RestoreFgDamperIfActive();
 		g_watchdogSuspendedIgnoreBudget.store(false, std::memory_order_release);
+		std::uint32_t ok = WriteEngineSettingHook("uiMaximumIncreasePerIterationScreenSize:Textures"sv, a_profile.maxIncreasePerIterMB);
+		if (g_purgeStage != PurgeStage::Idle) {
+			// Leave the temporary evacuation values in place. The latest preset wins at restore.
+			g_purgeOrigMinDecrease = a_profile.minDecreasePerIterMB;
+			g_purgeOrigMinFreeBudget = a_profile.minimumFreeBudgetMB;
+			g_purgeOrigIgnoreBudget = a_profile.ignoreGPUBudget;
+			g_purgeModifiedMinFree = true;
+			g_purgeModifiedIgnoreBudget = true;
+			return ok + 3;
+		}
+		ok += WriteEngineSettingHook("uiMinimumDecreasePerIterationScreenSize:Textures"sv, a_profile.minDecreasePerIterMB);
+		ok += WriteEngineSettingHook("uiMinimumFreeBudget:Textures"sv, a_profile.minimumFreeBudgetMB);
+		ok += WriteEngineSettingHook("bIgnoreGPUBudget:Textures"sv, a_profile.ignoreGPUBudget);
+		return ok;
 	}
 
 	void EngineHooks::SetMenuLagFixConfig(bool a_enabled, std::uint32_t a_cooldownMs, bool a_debugLog) noexcept
 	{
-		g_menuLagFixEnabled.store(a_enabled, std::memory_order_release);
-		g_surgicalDecayEnabled = (a_enabled && !g_menuDecayYielding.load(std::memory_order_acquire)) ? 1 : 0;
+		{
+			std::scoped_lock lock{ g_purgeMutex };
+			g_menuLagFixEnabled.store(a_enabled, std::memory_order_release);
+			RefreshDecayGateLocked();
+		}
 		g_menuCooldownMs.store(std::min<std::uint32_t>(a_cooldownMs, 5000), std::memory_order_release);
 		g_menuLagDebugLog.store(a_debugLog, std::memory_order_release);
 		if (!a_enabled) {
@@ -4683,6 +4665,7 @@ namespace STQC
 
 	void EngineHooks::SetVramWatchdogConfig(bool a_enabled, std::uint32_t a_holdMs, bool a_debugLog) noexcept
 	{
+		std::scoped_lock lock{ g_purgeMutex };
 		g_vramWatchdogEnabled.store(a_enabled, std::memory_order_release);
 		g_vramWatchdogHoldMs.store(std::clamp<std::uint32_t>(a_holdMs, 1000, 15000), std::memory_order_release);
 		g_vramWatchdogDebugLog.store(a_debugLog, std::memory_order_release);
@@ -4692,10 +4675,11 @@ namespace STQC
 		}
 	}
 
-	void EngineHooks::SetKeepUpscalerInMenusMode(std::int32_t a_mode, bool a_currentlyEnforced) noexcept
+	bool EngineHooks::SetKeepUpscalerInMenusMode(std::int32_t a_mode) noexcept
 	{
+		std::scoped_lock lock{ g_vramMutex };
 		g_keepUpscalerMode.store(std::clamp<std::int32_t>(a_mode, 0, 2), std::memory_order_release);
-		g_stqcForcedKeepUpscaler.store(a_currentlyEnforced, std::memory_order_release);
+		return UpdateMenuUpscalerLocked(a_mode == 1 || (a_mode == 2 && GetCachedDlssRuntimeInfo().NeedsOverrideProtection()));
 	}
 
 	void EngineHooks::SetPurgeConfig(std::int32_t a_vkCode, bool a_autoOnLockup, std::int32_t a_dlssStrategy) noexcept
@@ -4703,8 +4687,6 @@ namespace STQC
 		g_purgeHotkeyVK.store(std::clamp<std::int32_t>(a_vkCode, 0, 255), std::memory_order_relaxed);
 		g_autoPurgeOnLockup.store(a_autoOnLockup, std::memory_order_relaxed);
 		g_purgeDlssStrategy.store(std::clamp<std::int32_t>(a_dlssStrategy, 0, 2), std::memory_order_relaxed);
-		// Clear any in-flight damper state without overwriting newly applied preset speeds.
-		CancelFgDamperWithoutRestore();
 	}
 
 	void EngineHooks::SetFreezeStackSamplerEnabled(bool a_enabled) noexcept

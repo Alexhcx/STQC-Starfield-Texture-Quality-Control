@@ -20,6 +20,7 @@
 
 namespace STQC
 {
+	struct EngineTextureProfile;
 	struct DlssRuntimeInfo
 	{
 		std::uint32_t upscalingTech{ 0 };      // 1=Off, 2=CAS, 4=DLSS, 8=FSR2, 16=FSR3, 32=XeSS
@@ -131,8 +132,9 @@ namespace STQC
 		// Configures the automatic DXGI VRAM Watchdog (Anti-1-FPS WDDM paging relief).
 		static void SetVramWatchdogConfig(bool a_enabled, std::uint32_t a_holdMs, bool a_debugLog) noexcept;
 
-		// Configures bTempMenusCanDisableUpscalers mode (0=Off, 1=AlwaysOn, 2=Auto for DLSS Override).
-		static void SetKeepUpscalerInMenusMode(std::int32_t a_mode, bool a_currentlyEnforced) noexcept;
+		// Returns the number of streaming settings written or queued for restoration after purge.
+		static std::uint32_t ApplyStreamingBudget(const EngineTextureProfile& a_profile) noexcept;
+		static bool SetKeepUpscalerInMenusMode(std::int32_t a_mode) noexcept;
 
 		// Configures Emergency GPU/VRAM/RenderGraph/Upscaler Purge (manual VK hotkey, auto-lockup, DLSS strategy).
 		static void SetPurgeConfig(std::int32_t a_vkCode, bool a_autoOnLockup, std::int32_t a_dlssStrategy = 1) noexcept;
