@@ -16,18 +16,8 @@ $modRoot  = $PSScriptRoot
 $sfseDir  = Join-Path $modRoot "sfse"
 $buildDir = Join-Path $sfseDir "out\$Configuration"
 
-$vcvarsCandidates = @(
-    "${env:ProgramFiles(x86)}\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
-    "${env:ProgramFiles}\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat",
-    "${env:ProgramFiles}\Microsoft Visual Studio\18\Professional\VC\Auxiliary\Build\vcvars64.bat",
-    "${env:ProgramFiles}\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat",
-    "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
-    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat",
-    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat",
-    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-)
-
-$vcvars = $vcvarsCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$vcvars = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Auxiliary\Build\vcvars64.bat' | Select-Object -First 1
 if (-not $vcvars) {
     throw "vcvars64.bat not found. Install Visual Studio / Build Tools with C++ desktop workload."
 }
@@ -50,38 +40,27 @@ if (-not $ninjaExe) {
 if ($Clean -and (Test-Path $buildDir)) {
     Write-Host "[STQC] Cleaning $buildDir..." -ForegroundColor Yellow
     Remove-Item -Recurse -Force $buildDir
-} else {
-    $stqcObjDir = Join-Path $buildDir "CMakeFiles\STQC.dir\src"
-    if (Test-Path $stqcObjDir) {
-        Remove-Item -Recurse -Force $stqcObjDir
-    }
 }
 
 Write-Host "[STQC] MSVC:  $vcvars" -ForegroundColor Cyan
 Write-Host "[STQC] CMake: $cmakeExe" -ForegroundColor Cyan
 if ($ninjaExe) { Write-Host "[STQC] Ninja: $ninjaExe" -ForegroundColor Cyan }
 
-$tempBat = Join-Path $env:TEMP "stqc_build_sfse.bat"
+$tempBat = Join-Path $env:TEMP "stqc_$([guid]::NewGuid()).bat"
+$generator = '-A x64'
 if ($ninjaExe) {
-    $ninjaDir = Split-Path $ninjaExe -Parent
-    $batContent = @"
+    $generator = "-G Ninja -DCMAKE_BUILD_TYPE=$Configuration -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`""
+}
+$batContent = @"
 @echo off
+chcp 65001 >nul
 set "VSLANG=1033"
 call "$vcvars" || exit /b 1
-set "PATH=$ninjaDir;%PATH%"
-"$cmakeExe" -S "$sfseDir" -B "$buildDir" -G Ninja -DCMAKE_BUILD_TYPE=$Configuration -DCMAKE_MAKE_PROGRAM="$ninjaExe" -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded || exit /b 1
-"$cmakeExe" --build "$buildDir" --target STQC --parallel || exit /b 1
+"$cmakeExe" -S "$sfseDir" -B "$buildDir" $generator -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded || exit /b 1
+"$cmakeExe" --build "$buildDir" --config $Configuration --target stage_stqc --parallel || exit /b 1
 "@
-} else {
-    $batContent = @"
-@echo off
-call "$vcvars" || exit /b 1
-"$cmakeExe" -S "$sfseDir" -B "$buildDir" || exit /b 1
-"$cmakeExe" --build "$buildDir" --config $Configuration --target STQC --parallel || exit /b 1
-"@
-}
 
-Set-Content -Path $tempBat -Value $batContent -Encoding ASCII
+[IO.File]::WriteAllText($tempBat, $batContent + "`r`n", [Text.UTF8Encoding]::new($false))
 try {
     & cmd.exe /c "`"$tempBat`""
     if ($LASTEXITCODE -ne 0) {
