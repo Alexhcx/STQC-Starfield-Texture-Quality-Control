@@ -2337,17 +2337,24 @@ namespace STQC
 				cached = g_cachedDlssInfo;
 			}
 
-			const bool needRescan =
-				(liveUpscaler != cached.upscalingTech) ||
-				(liveFg != cached.frameGenTech) ||
-				(liveUpscaler == 4u && !cached.dlssModuleLoaded) ||
-				(liveUpscaler == 4u && !cached.driverOverrideActive && !cached.isDlss4Transformer && cached.dlssMajor <= 3u);
+			// Serialized by g_vramMutex. A loaded stock DLSS 3 DLL is a final result.
+			// Bound retries for wrappers that never load nvngx_dlss.dll, too.
+			static unsigned missingModuleRetries = 0;
+			const bool changed = liveUpscaler != cached.upscalingTech || liveFg != cached.frameGenTech;
+			if (changed || cached.dlssModuleLoaded || liveUpscaler != 4u) {
+				missingModuleRetries = 0;
+			}
+			const bool needRescan = changed ||
+				(liveUpscaler == 4u && !cached.dlssModuleLoaded && missingModuleRetries < 3);
 
 			if (!needRescan) {
 				g_lastDlssRefreshMs.store(a_now, std::memory_order_relaxed);
 				return;
 			}
 
+			if (!changed) {
+				++missingModuleRetries;
+			}
 			const auto updated = RefreshDlssRuntimeInfoImpl(false);
 			if (g_keepUpscalerMode.load(std::memory_order_relaxed) == 2) {
 				const bool shouldForce = updated.NeedsOverrideProtection();
