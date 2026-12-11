@@ -108,6 +108,7 @@ namespace STQC
 		Config() = default;
 		[[nodiscard]] static std::filesystem::path GetIniPath();
 
+		mutable std::mutex _ioMutex;
 		mutable std::mutex _mutex;
 		Settings           _settings{};
 	};

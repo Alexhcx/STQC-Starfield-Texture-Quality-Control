@@ -45,6 +45,8 @@ Starfield does not include a real **Texture Quality** setting in its Display men
 
 Open **Settings → Gameplay Options** and scroll to **STQC - Texture Quality Control**:
 
+`STQC.ini` sets the active preset at startup. Loading a save does not import its menu values. Starfield may still display those saved selections until you change them. Only options you change are applied, and `bAutoSaveFromMenu=0` keeps those changes in memory for this session. Update the DLL and the BA2 together.
+
 ### 1. STQC: Texture Quality
 
 | Preset | Target Tier / VRAM | Mip Offset | Description |

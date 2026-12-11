@@ -105,6 +105,7 @@ namespace STQC
 
 	void Config::Load()
 	{
+		std::scoped_lock ioLock{ _ioMutex };
 		const auto iniPath = GetIniPath();
 		Settings   loaded{};
 
@@ -208,6 +209,7 @@ namespace STQC
 
 	bool Config::Save() const
 	{
+		std::scoped_lock ioLock{ _ioMutex };
 		const auto snap    = GetSnapshot();
 		const auto iniPath = GetIniPath();
 
@@ -259,12 +261,11 @@ namespace STQC
 		    << "; 0=Soft(+0.50), 1=Default(0.00), 2=Sharp(-0.25), 3=VerySharp(-0.50), 4=Maximum(-0.75)\n"
 		    << "iMipBias = " << snap.mipBias << "\n";
 
-		out.flush();
+		out.close();
 		if (!out.good()) {
 			REX::WARN("STQC: Write error while saving '{}'.", iniPath.string());
 			return false;
 		}
-		out.close();
 
 		if (snap.debugLog) {
 			REX::INFO("STQC: Saved settings in-place to '{}'.", iniPath.string());
