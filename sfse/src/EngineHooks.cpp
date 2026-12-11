@@ -20,6 +20,7 @@
 #include "Version.h"
 #include "EngineSettings.h"
 #include "ModulePath.h"
+#include "hooks/CodeBuf.h"
 #include "TextureController.h"
 
 #include <algorithm>
@@ -3500,51 +3501,6 @@ namespace STQC
 			}
 		};
 
-		// -------------------------------------------------------------------------
-		// Minimal, deterministic x86-64 code builder for our native trampoline stubs.
-		// -------------------------------------------------------------------------
-		struct CodeBuf
-		{
-			std::vector<std::uint8_t> bytes;
-
-			void emit(std::initializer_list<std::uint8_t> a_list)
-			{
-				bytes.insert(bytes.end(), a_list.begin(), a_list.end());
-			}
-
-			void emitI32(std::int32_t a_val)
-			{
-				const auto offset = bytes.size();
-				bytes.resize(offset + sizeof(a_val));
-				std::memcpy(bytes.data() + offset, &a_val, sizeof(a_val));
-			}
-
-			void emitU64(std::uint64_t a_val)
-			{
-				const auto offset = bytes.size();
-				bytes.resize(offset + sizeof(a_val));
-				std::memcpy(bytes.data() + offset, &a_val, sizeof(a_val));
-			}
-
-			[[nodiscard]] std::size_t emitRel8Branch(std::uint8_t a_opcode)
-			{
-				bytes.push_back(a_opcode);
-				const std::size_t dispPos = bytes.size();
-				bytes.push_back(0x00);
-				return dispPos;
-			}
-
-			[[nodiscard]] bool patchRel8(std::size_t a_dispPos, std::size_t a_targetPos) noexcept
-			{
-				const auto rel = static_cast<std::intptr_t>(a_targetPos) - static_cast<std::intptr_t>(a_dispPos + 1);
-				if (rel < -128 || rel > 127) {
-					return false;
-				}
-				bytes[a_dispPos] = static_cast<std::uint8_t>(static_cast<std::int8_t>(rel));
-				return true;
-			}
-		};
-
 		[[nodiscard]] bool VerifyBytes(std::uintptr_t a_addr, std::span<const std::uint8_t> a_expected) noexcept
 		{
 			return std::memcmp(reinterpret_cast<const void*>(a_addr), a_expected.data(), a_expected.size()) == 0;
@@ -3559,12 +3515,16 @@ namespace STQC
 				return false;
 			}
 
-			std::vector<std::uint8_t> patch(a_totalLen, 0x90);
+			std::array<std::uint8_t, 32> patch;
+			if (a_totalLen < 5 || a_totalLen > patch.size()) {
+				return false;
+			}
+			patch.fill(0x90);
 			patch[0] = a_opcode;
 			const auto rel32 = static_cast<std::int32_t>(rel);
 			std::memcpy(patch.data() + 1, &rel32, sizeof(rel32));
 
-			return REL::WriteSafe(a_site, std::span<const std::uint8_t>{ patch });
+			return REL::WriteSafe(a_site, patch.data(), a_totalLen);
 		}
 
 		[[nodiscard]] bool WriteCall5WithNops(std::uintptr_t a_site, std::size_t a_totalLen, std::uintptr_t a_stub)
@@ -3763,8 +3723,9 @@ namespace STQC
 			const auto helperAddr = reinterpret_cast<std::uint64_t>(&ComputeSmartDegrade);
 
 			// --- Stub 1 (DegradeLevel_Calc1): edi = ComputeSmartDegrade([caller_rsp+0x68], cx, [rdi+1]) ---
-			// Stack: call pushes 8; 5 pushes = +0x28; sub rsp, 0x20 -> total +0x50 -> handle at [rsp+0xB8], 16-byte aligned!
+			// Stack: return + five GPR pushes + shadow = 0x50, plus the aligned XMM/RCX save area.
 			CodeBuf stub1;
+			stub1.preserveVolatiles(false, true);
 			stub1.emit({ 0x52 });                                            // push rdx (live currentDegrade)
 			stub1.emit({ 0x41, 0x50 });                                      // push r8
 			stub1.emit({ 0x41, 0x51 });                                      // push r9
@@ -3773,7 +3734,8 @@ namespace STQC
 			stub1.emit({ 0x48, 0x83, 0xEC, 0x20 });                          // sub rsp, 20h
 			stub1.emit({ 0x44, 0x0F, 0xB6, 0x47, 0x01 });                    // movzx r8d, byte ptr [rdi+1]
 			stub1.emit({ 0x0F, 0xB7, 0xD1 });                                // movzx edx, cx
-			stub1.emit({ 0x8B, 0x8C, 0x24, 0xB8, 0x00, 0x00, 0x00 });        // mov ecx, dword ptr [rsp+0B8h]
+			stub1.emit({ 0x8B, 0x8C, 0x24 });
+			stub1.emitI32(0x68 + 0x50 + CodeBuf::kCalc1Space);
 			stub1.emit({ 0x48, 0xB8 });                                      // movabs rax, &ComputeSmartDegrade
 			stub1.emitU64(helperAddr);
 			stub1.emit({ 0xFF, 0xD0 });                                      // call rax
@@ -3784,10 +3746,12 @@ namespace STQC
 			stub1.emit({ 0x41, 0x59 });                                      // pop r9
 			stub1.emit({ 0x41, 0x58 });                                      // pop r8
 			stub1.emit({ 0x5A });                                            // pop rdx
+			stub1.preserveVolatiles(true, true);
 			stub1.emit({ 0xC3 });                                            // ret
 
 			// --- Stub 2 (DegradeLevel_Calc2): ecx = ComputeSmartDegrade([r10], cx, [rdx+r8*4+301h]) ---
 			CodeBuf stub2;
+			stub2.preserveVolatiles(false, false);
 			stub2.emit({ 0x52 });                                                        // push rdx
 			stub2.emit({ 0x41, 0x50 });                                                  // push r8
 			stub2.emit({ 0x41, 0x51 });                                                  // push r9
@@ -3807,10 +3771,12 @@ namespace STQC
 			stub2.emit({ 0x41, 0x59 });                                                  // pop r9
 			stub2.emit({ 0x41, 0x58 });                                                  // pop r8
 			stub2.emit({ 0x5A });                                                        // pop rdx
+			stub2.preserveVolatiles(true, false);
 			stub2.emit({ 0xC3 });                                                        // ret
 
 			// --- Stub 3 (DegradeLevel_Calc3): r9d = maxDeg; ecx = ComputeSmartDegrade((r9d<<6)|r8d, cx, maxDeg) ---
 			CodeBuf stub3;
+			stub3.preserveVolatiles(false, false);
 			stub3.emit({ 0x52 });                                                        // push rdx
 			stub3.emit({ 0x41, 0x50 });                                                  // push r8
 			stub3.emit({ 0x41, 0x52 });                                                  // push r10
@@ -3832,6 +3798,7 @@ namespace STQC
 			stub3.emit({ 0x41, 0x5A });                                                  // pop r10
 			stub3.emit({ 0x41, 0x58 });                                                  // pop r8
 			stub3.emit({ 0x5A });                                                        // pop rdx
+			stub3.preserveVolatiles(true, false);
 			stub3.emit({ 0xC3 });                                                        // ret
 
 			const auto pStub1 = EmitToTrampoline(stub1);
@@ -3852,14 +3819,23 @@ namespace STQC
 			// every smaller and protected texture behind it!
 			static constexpr std::uint8_t kNop2[] = { 0x90, 0x90 };
 
-			const bool ok1 = WriteCall5WithNops(addrCalc1, sizeof(kExpCalc1), pStub1);
-			const bool ok2 = WriteCall5WithNops(addrCalc2, sizeof(kExpCalc2), pStub2);
-			const bool ok3 = WriteCall5WithNops(addrCalc3, sizeof(kExpCalc3), pStub3);
-			const bool ok4 = REL::WriteSafe(addrCalc2ForceJmp, std::span<const std::uint8_t>{ kPatchedForceJmp });
-			const bool ok5 = REL::WriteSafe(addrCalc2EarlyBreak + 3, std::span<const std::uint8_t>{ kNop2 });
-
-			if (!ok1 || !ok2 || !ok3 || !ok4 || !ok5) {
-				REX::ERROR("STQC: Failed to write one or more DegradeLevel patches (ok={}/{}/{}/{}/{}).", ok1, ok2, ok3, ok4, ok5);
+			if (!WriteCall5WithNops(addrCalc1, sizeof(kExpCalc1), pStub1) ||
+			    !WriteCall5WithNops(addrCalc2, sizeof(kExpCalc2), pStub2) ||
+			    !WriteCall5WithNops(addrCalc3, sizeof(kExpCalc3), pStub3) ||
+			    !REL::WriteSafe(addrCalc2ForceJmp, std::span<const std::uint8_t>{ kPatchedForceJmp }) ||
+			    !REL::WriteSafe(addrCalc2EarlyBreak + 3, std::span<const std::uint8_t>{ kNop2 })) {
+				// WriteSafe can return false after copying bytes if protection restore fails.
+				const auto restore = [](std::uintptr_t site, std::span<const std::uint8_t> original) {
+					if (!VerifyBytes(site, original) && !REL::WriteSafe(site, original)) {
+						REX::ERROR("STQC: DegradeLevel rollback failed at 0x{:X}.", site);
+					}
+				};
+				restore(addrCalc2EarlyBreak, kExpCalc2EarlyBreak);
+				restore(addrCalc2ForceJmp, kExpCalc2ForceJmp);
+				restore(addrCalc3, kExpCalc3);
+				restore(addrCalc2, kExpCalc2);
+				restore(addrCalc1, kExpCalc1);
+				REX::ERROR("STQC: DegradeLevel installation failed; attempted rollback.");
 				return false;
 			}
 
@@ -3950,8 +3926,13 @@ namespace STQC
 			stub.emit({ 0x80, 0x38, 0x00 });                                            // cmp byte ptr [rax], 0
 			const auto jeNoCooldownDecayPos = stub.emitRel8Branch(0x74);                // je lblDecay
 
-			// Preserved path: increment atomic diagnostic counter and continue to vcomiss xmm1, xmm6
+			// Avoid cross-core counter traffic when diagnostics are disabled.
 			const auto lblPreserve = stub.bytes.size();
+			static_assert(sizeof(g_menuLagDebugLog) == 1);
+			stub.emit({ 0x48, 0xB8 });
+			stub.emitU64(reinterpret_cast<std::uint64_t>(&g_menuLagDebugLog));
+			stub.emit({ 0x80, 0x38, 0x00 });
+			const auto jeSkipCounter = stub.emitRel8Branch(0x74);
 			stub.emit({ 0x48, 0xB8 });                                                  // movabs rax, &g_menuDecayPreservedCount
 			stub.emitU64(reinterpret_cast<std::uint64_t>(&g_menuDecayPreservedCount));
 			stub.emit({ 0xF0, 0x48, 0xFF, 0x00 });                                      // lock inc qword ptr [rax]
@@ -3970,6 +3951,7 @@ namespace STQC
 
 			// Patch all internal short branches
 			if (!stub.patchRel8(jaeContinuePos, lblContinue) ||
+			    !stub.patchRel8(jeSkipCounter, lblContinue) ||
 			    !stub.patchRel8(jeDisabledDecayPos, lblDecay) ||
 			    !stub.patchRel8(jeNullCheckStqcPos, lblCheckStqc) ||
 			    !stub.patchRel8(jnePreservePos, lblPreserve) ||
