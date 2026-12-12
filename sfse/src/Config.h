@@ -83,6 +83,9 @@ namespace STQC
 
 		// 0=Soft(+0.50), 1=Default(0.00), 2=Sharp(-0.25, 8GB default), 3=VerySharp(-0.50), 4=Max(-0.75)
 		std::int32_t mipBias{ 2 };
+
+		// 0=apply preset, 1=exempt native 4K+ in space, 2=exempt native 4K+ everywhere.
+		std::int32_t largeTextureOverride{ 0 };
 	};
 
 	class Config
@@ -94,12 +97,13 @@ namespace STQC
 		bool                   Save() const;
 		[[nodiscard]] Settings GetSnapshot() const;
 
-		// Updates in-memory settings from Gameplay Options (clamped). Returns true if values changed.
+		// -1 preserves a field that was not part of the Gameplay Options event.
 		bool UpdateFromGameplayOptions(
 			std::int32_t a_textureQuality,
 			std::int32_t a_streamingSpeed,
 			std::int32_t a_vramPolicy,
-			std::int32_t a_mipBias);
+			std::int32_t a_mipBias,
+			std::int32_t a_largeTextureOverride = -1);
 
 	private:
 		Config() = default;

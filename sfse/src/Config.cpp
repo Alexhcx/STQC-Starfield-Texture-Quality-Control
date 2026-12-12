@@ -38,7 +38,11 @@ namespace STQC
 		{
 			std::ifstream in(a_path, std::ios::binary);
 			char signature[6]{};
-			return in.read(signature, sizeof(signature)) && std::string_view(signature, sizeof(signature)) == "STQC1 ";
+			if (!in.read(signature, sizeof(signature))) {
+				return false;
+			}
+			const std::string_view tag(signature, sizeof(signature));
+			return tag == "STQC1 " || tag == "STQC2 ";
 		}
 
 		std::optional<std::int64_t> IniRevision(const std::filesystem::path& a_ini)
@@ -68,9 +72,9 @@ namespace STQC
 			if (!out) {
 				return false;
 			}
-			out << "STQC1 " << *revision << ' ' << a_settings.textureQuality << ' '
+			out << "STQC2 " << *revision << ' ' << a_settings.textureQuality << ' '
 			    << a_settings.streamingSpeed << ' ' << a_settings.vramPolicy << ' '
-			    << a_settings.mipBias << " END\n";
+			    << a_settings.mipBias << ' ' << a_settings.largeTextureOverride << " END\n";
 			out.close();
 			if (out) {
 				std::filesystem::rename(temp, path, ec);
@@ -99,8 +103,10 @@ namespace STQC
 			std::string tag, end;
 			std::int64_t revision{};
 			int q{}, s{}, v{}, m{};
-			if (!(in >> tag >> revision >> q >> s >> v >> m >> end) ||
-			    tag != "STQC1" || end != "END" || revision != IniRevision(a_ini) ||
+			int mode = a_settings.largeTextureOverride;
+			if (!(in >> tag >> revision >> q >> s >> v >> m) ||
+			    (tag != "STQC1" && tag != "STQC2") || (tag == "STQC2" && !(in >> mode)) ||
+			    !(in >> end) || end != "END" || revision != IniRevision(a_ini) || mode < 0 || mode > 2 ||
 			    q < 0 || q > 5 || s < 0 || s > 4 || v < 0 || v > 5 || m < 0 || m > 4) {
 				REX::WARN("STQC: Ignoring stale or invalid menu options in '{}'.", PathToUtf8(path));
 				return;
@@ -109,6 +115,7 @@ namespace STQC
 			a_settings.streamingSpeed = s;
 			a_settings.vramPolicy = v;
 			a_settings.mipBias = m;
+			a_settings.largeTextureOverride = mode;
 			REX::INFO("STQC: Restored menu options from '{}'.", PathToUtf8(path));
 		}
 
@@ -271,6 +278,8 @@ namespace STQC
 						loaded.vramPolicy = ParseInt(val, loaded.vramPolicy, 0, 5);
 					} else if (key == "imipbias") {
 						loaded.mipBias = ParseInt(val, loaded.mipBias, 0, 4);
+					} else if (key == "ilargetextureoverride") {
+						loaded.largeTextureOverride = ParseInt(val, loaded.largeTextureOverride, 0, 2);
 					}
 				}
 			}
@@ -285,7 +294,7 @@ namespace STQC
 		}
 
 		REX::INFO(
-			"STQC: Loaded config from '{}' (enabled={}, autoSave={}, smartCap={}, protectSignage={}, keepUpscaler={}, menuLagFix={}({}ms), vramWatchdog={}({}ms), purgeVK=0x{:X}, autoPurge={}, purgeDlssStrat={}, freezeSampler={}, quality={}, speed={}, vramPolicy={}, mipBias={})",
+			"STQC: Loaded config from '{}' (enabled={}, autoSave={}, smartCap={}, protectSignage={}, keepUpscaler={}, menuLagFix={}({}ms), vramWatchdog={}({}ms), purgeVK=0x{:X}, autoPurge={}, purgeDlssStrat={}, freezeSampler={}, quality={}, speed={}, vramPolicy={}, mipBias={}, largeTextureOverride={})",
 			PathToUtf8(iniPath),
 			loaded.enabled,
 			loaded.autoSaveFromMenu,
@@ -303,7 +312,8 @@ namespace STQC
 			loaded.textureQuality,
 			loaded.streamingSpeed,
 			loaded.vramPolicy,
-			loaded.mipBias);
+			loaded.mipBias,
+			loaded.largeTextureOverride);
 	}
 
 	bool Config::Save() const
@@ -363,7 +373,9 @@ namespace STQC
 		    << "; 0=Auto, 1=Conservative(4-6GB), 2=Safe(8GB), 3=Aggressive(10-12GB), 4=HighVRAM(16GB+ Safe), 5=IgnoreLimit(24GB+/Unsafe)\n"
 		    << "iVramPolicy = " << snap.vramPolicy << "\n"
 		    << "; 0=Soft(+0.50), 1=Default(0.00), 2=Sharp(-0.25), 3=VerySharp(-0.50), 4=Maximum(-0.75)\n"
-		    << "iMipBias = " << snap.mipBias << "\n";
+		    << "iMipBias = " << snap.mipBias << "\n"
+		    << "; Bypass preset caps and offsets for 4K+ textures (0=Off, 1=Space only, 2=Always)\n"
+		    << "iLargeTextureOverride = " << snap.largeTextureOverride << "\n";
 
 		out.close();
 		if (!out.good()) {
@@ -376,8 +388,8 @@ namespace STQC
 			std::error_code ec;
 			std::filesystem::remove(pending, ec);
 		}
-		REX::INFO("STQC: Saved settings in-place to '{}' (quality={}, speed={}, vramPolicy={}, mipBias={}).",
-			PathToUtf8(iniPath), snap.textureQuality, snap.streamingSpeed, snap.vramPolicy, snap.mipBias);
+		REX::INFO("STQC: Saved settings in-place to '{}' (quality={}, speed={}, vramPolicy={}, mipBias={}, largeTextureOverride={}).",
+			PathToUtf8(iniPath), snap.textureQuality, snap.streamingSpeed, snap.vramPolicy, snap.mipBias, snap.largeTextureOverride);
 		return true;
 	}
 
@@ -391,25 +403,23 @@ namespace STQC
 		std::int32_t a_textureQuality,
 		std::int32_t a_streamingSpeed,
 		std::int32_t a_vramPolicy,
-		std::int32_t a_mipBias)
+		std::int32_t a_mipBias,
+		std::int32_t a_largeTextureOverride)
 	{
-		const auto q = std::clamp(a_textureQuality, 0, 5);
-		const auto s = std::clamp(a_streamingSpeed, 0, 4);
-		const auto v = std::clamp(a_vramPolicy, 0, 5);
-		const auto m = std::clamp(a_mipBias, 0, 4);
-
+		std::scoped_lock lock{ _mutex };
 		bool changed = false;
-		{
-			std::scoped_lock lock{ _mutex };
-			changed = (_settings.textureQuality != q) ||
-			          (_settings.streamingSpeed != s) ||
-			          (_settings.vramPolicy != v) ||
-			          (_settings.mipBias != m);
-			_settings.textureQuality = q;
-			_settings.streamingSpeed = s;
-			_settings.vramPolicy     = v;
-			_settings.mipBias        = m;
-		}
+		const auto update = [&](std::int32_t& field, std::int32_t value, std::int32_t max) {
+			if (value != -1) {
+				const auto next = std::clamp(value, 0, max);
+				changed |= field != next;
+				field = next;
+			}
+		};
+		update(_settings.textureQuality, a_textureQuality, 5);
+		update(_settings.streamingSpeed, a_streamingSpeed, 4);
+		update(_settings.vramPolicy, a_vramPolicy, 5);
+		update(_settings.mipBias, a_mipBias, 4);
+		update(_settings.largeTextureOverride, a_largeTextureOverride, 2);
 		return changed;
 	}
 }
