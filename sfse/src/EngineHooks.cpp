@@ -119,13 +119,16 @@ namespace STQC
 			       ((static_cast<std::uint32_t>(a_curDeg) & 7u) << 29);
 		}
 
-		[[nodiscard]] constexpr std::uint8_t ClassifyPixelBucket(std::uint64_t a_pixels) noexcept
+		[[nodiscard]] constexpr std::uint8_t ClassifyPixelBucket(std::uint64_t a_width, std::uint64_t a_height) noexcept
 		{
-			if (a_pixels > 2048ULL * 2048ULL) {
-				return 3;  // 4K+ (> 4M px)
+			// Use the native long edge, not the current resident mip or a pixel
+			// count: a 4096x1024 map qualifies, a 3072x3072 map does not.
+			if (std::max(a_width, a_height) >= 4096) {
+				return 3;
 			}
+			const auto a_pixels = a_width * a_height;
 			if (a_pixels > 1024ULL * 1024ULL) {
-				return 2;  // 2K (> 1M .. 4M px)
+				return 2;  // above 1K, below the 4K threshold
 			}
 			if (a_pixels > 512ULL * 512ULL) {
 				return 1;  // 1K (> 256K .. 1M px)
@@ -183,6 +186,8 @@ namespace STQC
 		constexpr std::int32_t     kOffscreenWarmOff = 0xFF;
 		std::atomic<std::int32_t>  g_capTier{ -1 };          // -1=offset mode, 0=512px, 1=1K, 2=2K
 		std::atomic<bool>          g_smartCapEnabled{ true };
+		std::atomic<std::int32_t>  g_largeTextureMode{ 0 };
+		std::atomic<bool>          g_inSpace{ false };
 		std::atomic<bool>          g_protectSignageOnVeryLow{ true };
 		std::atomic<bool>          g_warmOffscreenRequested{ false };
 		std::atomic<std::int32_t>  g_offscreenMaxDeg{ kOffscreenWarmOff };  // 1=FullWarm, 2=MedWarm, 0xFF=Off
@@ -827,43 +832,42 @@ namespace STQC
 			std::uint32_t a_maxDeg) noexcept
 		{
 			const auto maxDeg = static_cast<std::int32_t>(a_maxDeg & 0xFFu);
-			if ((a_cx & 0xFFFFu) == 0xFFFFu) {
+			const auto mode = g_largeTextureMode.load(std::memory_order_relaxed);
+			const bool allowNative = mode == 2 || (mode == 1 && g_inSpace.load(std::memory_order_relaxed));
+			const bool offscreen = (a_cx & 0xFFFFu) == 0xFFFFu;
+			const auto tier = g_capTier.load(std::memory_order_relaxed);
+			const bool useCap = !offscreen && tier >= 0 && tier <= 2 && g_smartCapEnabled.load(std::memory_order_relaxed);
+			const auto packed = (allowNative || useCap) && a_handle < kMaxTrackedHandles ?
+			                        g_texCapTable[a_handle].load(std::memory_order_relaxed) : 0u;
+			const auto purge = g_purgeBoost.load(std::memory_order_relaxed);
+			const auto panic = g_panicBoost.load(std::memory_order_relaxed) + purge;
+
+			// Keep the game's requested mip (including the offscreen sentinel).
+			// Only temporary VRAM relief can reduce it, never a preset cap or offset.
+			if (allowNative && (packed & kEntryValidBit) && ((packed >> 25) & 3u) == 3u) {
+				const auto requested = static_cast<std::int32_t>(a_cx & 0xFFFFu);
+				return static_cast<std::uint32_t>(std::min(requested + panic, maxDeg));
+			}
+			if (offscreen) {
 				const std::int32_t warmMax = g_offscreenMaxDeg.load(std::memory_order_relaxed);
-				if (warmMax < maxDeg &&
-				    g_panicBoost.load(std::memory_order_relaxed) == 0 &&
-				    g_purgeBoost.load(std::memory_order_relaxed) == 0) {
+				if (warmMax < maxDeg && panic == 0) {
 					return static_cast<std::uint32_t>(warmMax);
 				}
 				return static_cast<std::uint32_t>(maxDeg);
 			}
 
-			std::int32_t       desired = static_cast<std::int32_t>(a_cx & 0xFFFFu);
-			const std::int32_t tier    = g_capTier.load(std::memory_order_relaxed);
-			const std::int32_t purge   = g_purgeBoost.load(std::memory_order_relaxed);
-			const std::int32_t panic   = g_panicBoost.load(std::memory_order_relaxed) + purge;
-
-			if (tier >= 0 && tier <= 2 && g_smartCapEnabled.load(std::memory_order_relaxed) && a_handle < kMaxTrackedHandles) {
-				const std::uint32_t packed = g_texCapTable[a_handle].load(std::memory_order_relaxed);
-				if ((packed & kEntryValidBit) != 0) {
-					// On Very Low (tier == 0 / 512px), keep signage/kiosks/billboards/posters/screens at 1K (tier 1).
-					// Presets above 1K (Low/Medium/High/Ultra) continue scaling upward normally.
-					// During an active Emergency Purge (purge > 0), let signage flush cleanly too.
-					const bool promoteSignage =
-						(purge == 0 &&
-						 tier == 0 &&
-						 (packed & kEntryProtectedBit) != 0 &&
-						 g_protectSignageOnVeryLow.load(std::memory_order_relaxed));
-					const std::int32_t effectiveTier = promoteSignage ? 1 : tier;
-					const std::int32_t capMin        = static_cast<std::int32_t>((packed >> (effectiveTier * 8)) & 0xFFu);
-					if (promoteSignage && capMin < static_cast<std::int32_t>(packed & 0xFFu)) {
-						g_signagePromotedHits.fetch_add(1, std::memory_order_relaxed);
-					}
-					if (desired < capMin) {
-						desired = capMin;
-					}
-					desired += panic;
-					return static_cast<std::uint32_t>(std::clamp(desired, 0, maxDeg));
+			std::int32_t desired = static_cast<std::int32_t>(a_cx & 0xFFFFu);
+			if (useCap && (packed & kEntryValidBit)) {
+				// Keep signage at 1K on Very Low, except during Emergency Purge.
+				const bool promoteSignage = purge == 0 && tier == 0 && (packed & kEntryProtectedBit) &&
+				                            g_protectSignageOnVeryLow.load(std::memory_order_relaxed);
+				const std::int32_t effectiveTier = promoteSignage ? 1 : tier;
+				const std::int32_t capMin = static_cast<std::int32_t>((packed >> (effectiveTier * 8)) & 0xFFu);
+				if (promoteSignage && capMin < static_cast<std::int32_t>(packed & 0xFFu)) {
+					g_signagePromotedHits.fetch_add(1, std::memory_order_relaxed);
 				}
+				desired = std::max(desired, capMin) + panic;
+				return static_cast<std::uint32_t>(std::clamp(desired, 0, maxDeg));
 			}
 
 			// Uniform offset mode (Vanilla/High/Ultra, SmartCap disabled, or handle not yet seen)
@@ -926,8 +930,7 @@ namespace STQC
 						min512 = lastChunk;
 					}
 
-					const std::uint64_t nativePixels = static_cast<std::uint64_t>(dim0) * static_cast<std::uint64_t>(dim1);
-					const std::uint8_t  bucket       = ClassifyPixelBucket(nativePixels);
+					const std::uint8_t bucket = ClassifyPixelBucket(dim0, dim1);
 
 					if (const auto* texObj = *reinterpret_cast<const std::uint8_t* const*>(a_texObjPtr)) {
 						const TexIdKey key{
@@ -1042,7 +1045,7 @@ namespace STQC
 			const std::uint8_t  min512      = calcMinDeg(512ULL * 512ULL);
 			const std::uint8_t  min1K       = calcMinDeg(1024ULL * 1024ULL);
 			const std::uint8_t  min2K       = calcMinDeg(2048ULL * 2048ULL);
-			const std::uint8_t  bucket      = ClassifyPixelBucket(nativeW * nativeH);
+			const std::uint8_t  bucket      = ClassifyPixelBucket(nativeW, nativeH);
 			const bool          isProtected = IsProtectedTexId(key);
 			const std::uint32_t ddsVal      = PackCapEntry(min512, min1K, min2K, bucket, false, isProtected, curDeg);
 
@@ -4521,13 +4524,33 @@ namespace STQC
 		g_menuDecayCooldownFlag = 0;
 	}
 
+	bool EngineHooks::UpdateSpaceState(bool a_inSpace) noexcept
+	{
+		if (g_largeTextureMode.load(std::memory_order_acquire) != 1) {
+			return false;
+		}
+		if (g_inSpace.exchange(a_inSpace, std::memory_order_relaxed) != a_inSpace) {
+			REX::INFO("STQC: 4K+ space override {}.", a_inSpace ? "active" : "inactive");
+		}
+		return true;
+	}
+
 	void EngineHooks::SetDegradeMode(
 		std::int32_t a_capTier,
 		std::int32_t a_fallbackOffset,
 		bool         a_smartCapEnabled,
 		bool         a_protectSignageOnVeryLow,
-		bool         a_allowWarmOffscreenCache) noexcept
+		bool         a_allowWarmOffscreenCache,
+		std::int32_t a_largeTextureMode) noexcept
 	{
+		if (a_largeTextureMode != 0 && (!g_smartCapHooksInstalled.load(std::memory_order_acquire) || !AreDegradeHooksActive())) {
+			REX::WARN("STQC: 4K+ override unavailable without texture metadata and mip hooks.");
+			a_largeTextureMode = 0;
+		}
+		if (g_largeTextureMode.exchange(a_largeTextureMode, std::memory_order_acq_rel) != a_largeTextureMode) {
+			g_inSpace.store(false, std::memory_order_relaxed);
+			REX::INFO("STQC: 4K+ texture override mode={} (0=off, 1=space, 2=always).", a_largeTextureMode);
+		}
 		g_capTier.store(std::clamp(a_capTier, -1, 2), std::memory_order_relaxed);
 		g_userDegradeOffset.store(std::clamp(a_fallbackOffset, -3, 6), std::memory_order_relaxed);
 		g_smartCapEnabled.store(a_smartCapEnabled, std::memory_order_relaxed);

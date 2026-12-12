@@ -111,6 +111,9 @@ namespace STQC
 		// Clears tracked open-menu state (e.g. on TESLoadGameEvent).
 		static void ResetMenuState();
 
+		// Returns true while Papyrus should keep sampling the player's space state.
+		static bool UpdateSpaceState(bool a_inSpace) noexcept;
+
 		// Updates the live degrade mode applied by DegradeLevel_Calc1/2/3 hooks:
 		//  - a_capTier: -1 = uniform offset mode (Vanilla/High/Ultra),
 		//                0 = 512px Smart Cap, 1 = 1K Smart Cap, 2 = 2K Smart Cap.
@@ -125,7 +128,8 @@ namespace STQC
 			std::int32_t a_fallbackOffset,
 			bool         a_smartCapEnabled,
 			bool         a_protectSignageOnVeryLow,
-			bool         a_allowWarmOffscreenCache = false) noexcept;
+			bool         a_allowWarmOffscreenCache = false,
+			std::int32_t a_largeTextureMode = 0) noexcept;
 
 		// Configures the integrated Menu Decay Fix (or legacy PauseMenu fallback if surgical hook didn't match).
 		static void SetMenuLagFixConfig(bool a_enabled, std::uint32_t a_cooldownMs, bool a_debugLog) noexcept;
