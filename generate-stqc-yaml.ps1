@@ -159,7 +159,7 @@ ModHeader:
   Version: 1
   FormVersion: 581
   Author: alexhcx
-  Description: Starfield Texture Quality Control v$version (SFSE Native SmartCap + Signage1K + 16GB+ Safe + DXGI VRAM Watchdog + RenderThread Deep Purge & WDDM Guard)
+  Description: STQC
   MasterReferences:
   - Master: Starfield.esm
 "@
