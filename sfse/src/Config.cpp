@@ -18,6 +18,8 @@
 
 
 #include "Config.h"
+#include "ModulePath.h"
+#include "Version.h"
 
 namespace STQC
 {
@@ -80,7 +82,10 @@ namespace STQC
 				if (s.empty()) {
 					return a_default;
 				}
-				return std::clamp(std::stoi(s, nullptr, 0), a_min, a_max);
+				const int base = s.starts_with("0x") || s.starts_with("0X") ? 16 : 10;
+				std::size_t consumed = 0;
+				const auto value = std::stoi(s, &consumed, base);
+				return consumed == s.size() ? std::clamp(value, a_min, a_max) : a_default;
 			} catch (...) {
 				return a_default;
 			}
@@ -95,26 +100,31 @@ namespace STQC
 
 	std::filesystem::path Config::GetIniPath()
 	{
-		wchar_t buf[REX::W32::MAX_PATH]{};
-		const auto len = REX::W32::GetModuleFileNameW(REX::W32::GetCurrentModule(), buf, REX::W32::MAX_PATH);
-		if (len > 0 && len < REX::W32::MAX_PATH) {
-			return std::filesystem::path(buf).replace_extension(L".ini");
+		auto path = ModulePath(REX::W32::GetCurrentModule());
+		if (!path.empty()) {
+			return path.replace_extension(L".ini");
 		}
 		return std::filesystem::path(L"Data\\SFSE\\Plugins\\STQC.ini");
 	}
 
 	void Config::Load()
 	{
+		std::scoped_lock ioLock{ _ioMutex };
 		const auto iniPath = GetIniPath();
 		Settings   loaded{};
 
 		std::ifstream in(iniPath);
 		if (!in.is_open()) {
-			REX::WARN("STQC: '{}' not found — using built-in 8 GB VRAM defaults.", iniPath.string());
+			REX::WARN("STQC: '{}' not found - using built-in 8 GB VRAM defaults.", PathToUtf8(iniPath));
 		} else {
 			std::string section;
 			std::string line;
+			bool firstLine = true;
 			while (std::getline(in, line)) {
+				if (firstLine && line.starts_with("\xEF\xBB\xBF")) {
+					line.erase(0, 3);
+				}
+				firstLine = false;
 				const auto commentPos = line.find_first_of(";#");
 				if (commentPos != std::string::npos) {
 					line.erase(commentPos);
@@ -186,7 +196,7 @@ namespace STQC
 
 		REX::INFO(
 			"STQC: Loaded config from '{}' (enabled={}, autoSave={}, smartCap={}, protectSignage={}, keepUpscaler={}, menuLagFix={}({}ms), vramWatchdog={}({}ms), purgeVK=0x{:X}, autoPurge={}, purgeDlssStrat={}, freezeSampler={}, quality={}, speed={}, vramPolicy={}, mipBias={})",
-			iniPath.string(),
+			PathToUtf8(iniPath),
 			loaded.enabled,
 			loaded.autoSaveFromMenu,
 			loaded.enableSmartPixelCap,
@@ -208,6 +218,7 @@ namespace STQC
 
 	bool Config::Save() const
 	{
+		std::scoped_lock ioLock{ _ioMutex };
 		const auto snap    = GetSnapshot();
 		const auto iniPath = GetIniPath();
 
@@ -215,12 +226,12 @@ namespace STQC
 		// Vortex NTFS hardlinks stay intact and MO2 does not spawn an Overwrite shadow copy.
 		std::ofstream out(iniPath, std::ios::binary | std::ios::trunc);
 		if (!out.is_open()) {
-			REX::WARN("STQC: Failed to open '{}' for writing.", iniPath.string());
+			REX::WARN("STQC: Failed to open '{}' for writing.", PathToUtf8(iniPath));
 			return false;
 		}
 
 		out << "; ============================================================================\n"
-		    << "; STQC — Starfield Texture Quality Control v3.1.1 (SmartCap + Signage1K + 16GB+ WarmCache + EvictionGuard + Universal Upscaler/FG Guard)\n"
+		    << "; STQC - Starfield Texture Quality Control v" << Version::DISPLAY << "\n"
 		    << "; Auto-saved from Settings -> Gameplay Options so texture presets apply\n"
 		    << "; from the very first texture loaded at game boot.\n"
 		    << "; ============================================================================\n\n"
@@ -235,7 +246,7 @@ namespace STQC
 		    << "; Keep upscaler active in menus (0=Off/Vanilla native previews, 1=Always On, 2=Auto for all temporal upscalers DLSS/FSR2/FSR3/XeSS/OptiScaler [Default])\n"
 		    << "iKeepUpscalerInMenus = " << snap.keepUpscalerInMenus << "\n"
 		    << "; Surgical MenuDecayFix: restores Bethesda's missing bMenuOpen check on SortLODs textures\n"
-		    << "; (auto-yields above 93% VRAM so 3D character/starmap previews never stall)\n"
+		    << "; (yields at 85% VRAM for 3D previews and 93% for other menus)\n"
 		    << "bEnableMenuLagFix = " << (snap.enableMenuLagFix ? 1 : 0) << "\n"
 		    << "iMenuLagCooldownMs = " << snap.menuLagCooldownMs << "\n"
 		    << "; DXGI VRAM Watchdog: proportional LOCAL + NON_LOCAL (Shared RAM) overflow guard\n"
@@ -247,7 +258,8 @@ namespace STQC
 		    << "bAutoPurgeOnLockup = " << (snap.autoPurgeOnLockup ? 1 : 0) << "\n"
 		    << "; Purge FG/Upscaler strategy (0=Legacy toggle, 1=Ordered 4-Stage Reset FG->Upscaler->FG->Textures [Default], 2=Safe Nudge only)\n"
 		    << "iPurgeDlssStrategy = " << snap.purgeDlssStrategy << "\n"
-		    << "; Diagnostic Freeze Stack-Sampler (0=Off [Default], 1=Log call stacks when gameplay freezes >=1.15s)\n"
+		    << "; Diagnostic only (default off): sample instruction pointers on freezes >=1.15s.\n"
+		    << "; Briefly suspends threads; may interfere with synchronization or cause stalls.\n"
 		    << "bFreezeStackSampler = " << (snap.freezeStackSampler ? 1 : 0) << "\n\n"
 		    << "[TextureQuality]\n"
 		    << "; 0=Vanilla, 1=VeryLow(512px+Signage1K), 2=Low(1K/6-8GB default), 3=Medium(2K/8GB), 4=High(4KSafe), 5=Ultra(4K+/16GB+Safe)\n"
@@ -259,15 +271,14 @@ namespace STQC
 		    << "; 0=Soft(+0.50), 1=Default(0.00), 2=Sharp(-0.25), 3=VerySharp(-0.50), 4=Maximum(-0.75)\n"
 		    << "iMipBias = " << snap.mipBias << "\n";
 
-		out.flush();
+		out.close();
 		if (!out.good()) {
-			REX::WARN("STQC: Write error while saving '{}'.", iniPath.string());
+			REX::WARN("STQC: Write error while saving '{}'.", PathToUtf8(iniPath));
 			return false;
 		}
-		out.close();
 
 		if (snap.debugLog) {
-			REX::INFO("STQC: Saved settings in-place to '{}'.", iniPath.string());
+			REX::INFO("STQC: Saved settings in-place to '{}'.", PathToUtf8(iniPath));
 		}
 		return true;
 	}

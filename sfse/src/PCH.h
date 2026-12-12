@@ -35,4 +35,7 @@
 
 #include "REX/W32/KERNEL32.h"
 
-using namespace std::literals;
+namespace STQC
+{
+	using namespace std::literals;
+}

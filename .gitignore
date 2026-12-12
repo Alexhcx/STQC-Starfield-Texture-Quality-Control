@@ -39,4 +39,9 @@ build.ninja
 *.log
 *.dmp
 *.bak
-estrutura.txt
+estrutura*.txt
+review-*.txt
+*-code-review-*.txt
+/review_export/
+/sfse/src/txr/*.txt
+/sfse/extern/

@@ -18,6 +18,11 @@
 
 #include "EngineHooks.h"
 #include "Version.h"
+#include "EngineSettings.h"
+#include "ModulePath.h"
+#include "ModuleVersion.h"
+#include "hooks/CodeBuf.h"
+#include "TextureController.h"
 
 #include <algorithm>
 #include <chrono>
@@ -34,7 +39,6 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-#include <winver.h>
 #include <wrl/client.h>
 
 // Windows wingdi.h defines ERROR as 0, colliding with REX::ERROR
@@ -163,7 +167,11 @@ namespace STQC
 		// populated from both Data\*.ba2 DX10 indexes (async boot scan) and live BSResource::ID::GenerateFromPath
 		std::shared_mutex                           g_protectedIdMutex;
 		std::unordered_set<TexIdKey, TexIdHash>     g_protectedTexIds;
-		std::atomic<bool>                           g_ba2ScanStarted{ false };
+		// Owned until the game's quit event. Never join workers from DLL_PROCESS_DETACH.
+		std::mutex g_workerMutex;
+		std::atomic<bool> g_stopping{ false };
+		PTP_WORK g_ba2Work = nullptr;
+		PTP_WORK g_samplerWork = nullptr;
 		std::atomic<bool>                           g_bsResIdHookInstalled{ false };
 		std::atomic<std::uint32_t>                  g_ba2ProtectedIndexed{ 0 };
 		std::atomic<std::uint32_t>                  g_runtimeProtectedIndexed{ 0 };
@@ -227,7 +235,7 @@ namespace STQC
 		std::uint64_t             g_purgeStartSharedMB{ 0 };
 		bool                      g_purgeStageRtDone{ false };
 		std::uint64_t             g_purgeRtWaitStartMs{ 0 };
-		const char*               g_rtPurgeLabel{ "Purge" };
+		std::atomic<const char*>  g_rtPurgeLabel{ "Purge" };
 
 		// v3.1.2 Render-Thread End-of-Frame Deep VRAM Purge & WDDM Residency Recovery
 		// Verified against Starfield.exe v1.16.244 signatures before binding/hooking.
@@ -253,7 +261,7 @@ namespace STQC
 		std::atomic<bool>          g_rtPurgeHookInstalled{ false };
 		std::atomic<std::uint32_t> g_rtPurgeReqSeq{ 0 };
 		std::atomic<std::uint32_t> g_rtPurgeDoneSeq{ 0 };
-		std::atomic<bool>          g_rtPurgeInProgress{ false };
+		std::shared_mutex          g_streamerGate;
 		std::atomic<std::uint64_t> g_lastProactivePrioBoostMs{ 0 };
 		std::atomic<std::uint64_t> g_lastReservedLocalBytes{ 0 };
 
@@ -261,7 +269,6 @@ namespace STQC
 		// Temporarily caps texture streaming burst (+34/-128 MB/iter) while DLSS-G re-initializes
 		// after closing PauseMenu/InventoryMenu (1.2s) or finishing a 4-stage Purge (2.0s) so
 		// 300-600 MB texture evictions never collide with DLSS-G swapchain/OF reallocation.
-		std::mutex                 g_fgDamperMutex;
 		std::atomic<std::uint64_t> g_fgDamperUntilMs{ 0 };
 		bool                       g_fgDamperActive{ false };
 		std::uint32_t              g_fgDamperOrigMaxInc{ 64 };
@@ -274,7 +281,7 @@ namespace STQC
 		std::atomic<bool>         g_dlssInitialLogEmitted{ false };
 		std::atomic<std::uint64_t> g_lastDlssRefreshMs{ 0 };
 		std::atomic<std::int32_t> g_keepUpscalerMode{ 2 };       // 0=Off, 1=AlwaysOn, 2=Auto
-		std::atomic<bool>         g_stqcForcedKeepUpscaler{ false };
+		bool g_restoreMenuUpscaler{ false };  // g_vramMutex; only restore a setting we changed
 
 		// v3.1.1 Native DisplaySettingSync callback (0x14083CF60) for real live FG/Upscaler teardown
 		// Invoked on Starfield's Main Thread via SFSE::GetTaskInterface()->AddTask() so uiFrameGenerationTech
@@ -311,7 +318,9 @@ namespace STQC
 		// DXGI VRAM Watchdog state (polls IDXGIAdapter3::QueryVideoMemoryInfo every 250 ms)
 		constexpr std::uint64_t               kVramPollIntervalMs = 250;
 		std::once_flag                        g_dxgiInitOnce;
-		Microsoft::WRL::ComPtr<IDXGIAdapter3> g_dxgiAdapter3;
+		// Process lifetime, published once via g_dxgiReady. Hooks can still read this
+		// after the UI quit event; never call DXGI Release under the DLL loader lock.
+		IDXGIAdapter3* g_dxgiAdapter3 = nullptr;
 		std::atomic<bool>                     g_dxgiReady{ false };
 		std::atomic<bool>                     g_vramWatchdogEnabled{ true };
 		std::atomic<bool>                     g_vramWatchdogDebugLog{ true };
@@ -343,7 +352,6 @@ namespace STQC
 
 		// Diagnostic Freeze Stack-Sampler state (off by default unless bFreezeStackSampler=1)
 		std::atomic<bool>               g_freezeSamplerEnabled{ false };
-		std::atomic<bool>               g_freezeSamplerStarted{ false };
 		std::atomic<DWORD>              g_mainThreadId{ 0 };
 		std::atomic<DWORD>              g_lastTickThreadId{ 0 };
 
@@ -613,7 +621,11 @@ namespace STQC
 
 			// Pass 1: Read name table and find matching file indices
 			fs.seekg(0, std::ios::end);
-			const auto fileEnd = static_cast<std::uint64_t>(fs.tellg());
+			const std::streamoff endPos = fs.tellg();
+			if (endPos <= 0) {
+				return;
+			}
+			const auto fileEnd = static_cast<std::uint64_t>(endPos);
 			if (nameTableOffset >= fileEnd) {
 				return;
 			}
@@ -677,6 +689,9 @@ namespace STQC
 				const std::uint8_t  numChunks = entryHdr[13];
 				std::uint16_t       chunkHdrSize = 0;
 				std::memcpy(&chunkHdrSize, entryHdr + 14, sizeof(chunkHdrSize));
+				if (chunkHdrSize < 24 || chunkHdrSize > 64) {
+					return;
+				}
 				const std::size_t skipBytes = static_cast<std::size_t>(numChunks) * static_cast<std::size_t>(chunkHdrSize);
 				if (skipBytes > 0) {
 					if (skipBytes <= sizeof(chunkSkipBuf)) {
@@ -693,23 +708,32 @@ namespace STQC
 			}
 		}
 
-		void StartBA2SignageScanAsync()
+		void StartWorker(PTP_WORK& a_work, PTP_WORK_CALLBACK a_callback) noexcept
 		{
-			if (g_ba2ScanStarted.exchange(true, std::memory_order_acq_rel)) {
+			std::scoped_lock lock{ g_workerMutex };
+			if (a_work || g_stopping.load(std::memory_order_acquire)) {
 				return;
 			}
+			a_work = CreateThreadpoolWork(a_callback, nullptr, nullptr);
+			if (a_work) {
+				SubmitThreadpoolWork(a_work);
+			} else {
+				REX::WARN("STQC: Failed to schedule background work ({}).", GetLastError());
+			}
+		}
 
-			std::thread([]() {
+		void CALLBACK ScanSignage(PTP_CALLBACK_INSTANCE, void*, PTP_WORK) noexcept
+		{
+			try {
 				const auto t0 = NowMs();
 
-				wchar_t exePathBuf[MAX_PATH]{};
-				const DWORD pathLen = GetModuleFileNameW(nullptr, exePathBuf, MAX_PATH);
-				if (pathLen == 0 || pathLen >= MAX_PATH) {
+				const auto exePath = ModulePath();
+				if (exePath.empty()) {
 					REX::WARN("STQC v2.0 Signage1K: failed to resolve Starfield.exe path for BA2 scan.");
 					return;
 				}
 
-				const std::filesystem::path dataDir = std::filesystem::path{ exePathBuf }.parent_path() / L"Data";
+				const std::filesystem::path dataDir = exePath.parent_path() / L"Data";
 				std::error_code             ec;
 				if (!std::filesystem::exists(dataDir, ec)) {
 					REX::WARN("STQC v2.0 Signage1K: Data directory not found for BA2 scan.");
@@ -721,6 +745,9 @@ namespace STQC
 				std::uint32_t scannedArchives = 0;
 
 				for (const auto& entry : std::filesystem::directory_iterator(dataDir, ec)) {
+					if (g_stopping.load(std::memory_order_acquire)) {
+						return;
+					}
 					if (ec) {
 						break;
 					}
@@ -749,6 +776,9 @@ namespace STQC
 					ScanSingleBA2ForSignage(path, collected);
 				}
 
+				if (g_stopping.load(std::memory_order_acquire)) {
+					return;
+				}
 				std::uint32_t inserted = 0;
 				{
 					std::unique_lock lock{ g_protectedIdMutex };
@@ -782,7 +812,9 @@ namespace STQC
 					collected.size(),
 					inserted,
 					retroTagged);
-			}).detach();
+			} catch (const std::exception& e) {
+				REX::WARN("STQC: BA2 signage scan interrupted: {}", e.what());
+			}
 		}
 
 		// -------------------------------------------------------------------------
@@ -933,12 +965,21 @@ namespace STQC
 			if (!blockTablePtr) {
 				return;
 			}
-			const auto* blocks = *reinterpret_cast<const std::uint8_t* const* const*>(blockTablePtr + 0x48);
-			if (!blocks) {
+			// Mirror UpgradeTextures: bits 23..45 bound handles, +0x20 marks occupied slots.
+			const auto limits = *reinterpret_cast<const std::uint64_t*>(blockTablePtr + 0x38);
+			if (a_handle >= ((limits >> 23) & 0x7FFFFFu)) {
 				return;
 			}
 			const std::uint32_t blockIdx = a_handle >> 6;
 			const std::uint32_t slot     = a_handle & 0x3Fu;
+			const auto* occupied = *reinterpret_cast<const std::uint64_t* const*>(blockTablePtr + 0x20);
+			if (!occupied || !(occupied[blockIdx] & (1ULL << slot))) {
+				return;
+			}
+			const auto* blocks = *reinterpret_cast<const std::uint8_t* const* const*>(blockTablePtr + 0x48);
+			if (!blocks) {
+				return;
+			}
 			const auto*         block    = blocks[blockIdx];
 			if (!block) {
 				return;
@@ -1027,7 +1068,7 @@ namespace STQC
 			if (!a_ws) {
 				return out;
 			}
-			for (std::size_t i = 0; a_ws[i] != L'\0' && i < 128; ++i) {
+			for (std::size_t i = 0; i < 512 && a_ws[i] != L'\0'; ++i) {
 				const wchar_t ch = a_ws[i];
 				out.push_back((ch >= 32 && ch <= 126) ? static_cast<char>(ch) : '?');
 			}
@@ -1102,7 +1143,7 @@ namespace STQC
 					return;
 				}
 
-				g_dxgiAdapter3 = bestAdapter;
+				g_dxgiAdapter3 = bestAdapter.Detach();
 				g_dxgiReady.store(true, std::memory_order_release);
 
 				DXGI_QUERY_VIDEO_MEMORY_INFO localInfo{};
@@ -1260,6 +1301,22 @@ namespace STQC
 			bool          valid{ false };
 		};
 
+		// Only the render thread walks engine pools. Never hold this lock during an engine call.
+		std::mutex g_poolSnapshotMutex;
+		GpuPoolTelemetry g_poolSnapshot{};
+
+		GpuPoolTelemetry GetPoolSnapshot()
+		{
+			std::scoped_lock lock{ g_poolSnapshotMutex };
+			return g_poolSnapshot;
+		}
+
+		void PublishPoolSnapshot(const GpuPoolTelemetry& a_snapshot)
+		{
+			std::scoped_lock lock{ g_poolSnapshotMutex };
+			g_poolSnapshot = a_snapshot;
+		}
+
 		struct RtPurgeStats
 		{
 			GpuPoolTelemetry before{};
@@ -1268,9 +1325,6 @@ namespace STQC
 			std::uint32_t    slAllocators{ 0 };
 			std::uint32_t    gpuMgrAllocators{ 0 };
 			std::uint32_t    prioRaisedHeaps{ 0 };
-			std::uint32_t    promotedDedHeaps{ 0 };
-			HRESULT          evictHr{ S_OK };
-			HRESULT          makeResHr{ S_OK };
 			bool             rgPurged{ false };
 			bool             ok{ false };
 		};
@@ -1454,14 +1508,10 @@ namespace STQC
 		void CollectBlockAllocatorHeapsSEH(
 			std::uint8_t*            a_alloc,
 			D3D12_RESIDENCY_PRIORITY a_priority,
-			bool                     a_collectDedicatedForPromote,
 			ID3D12Pageable**         a_prioHeaps,
 			D3D12_RESIDENCY_PRIORITY* a_prioVals,
 			std::uint32_t&           a_prioCount,
-			std::uint32_t            a_prioMax,
-			ID3D12Pageable**         a_dedHeaps,
-			std::uint32_t&           a_dedCount,
-			std::uint32_t            a_dedMax) noexcept
+			std::uint32_t            a_prioMax) noexcept
 		{
 			if (!a_alloc) {
 				return;
@@ -1521,22 +1571,6 @@ namespace STQC
 								a_prioVals[a_prioCount]  = a_priority;
 								++a_prioCount;
 								keptRef = true;
-							}
-
-							// For dedicated (kind == 2) Render-Thread-exclusive slabs, also queue for
-							// balanced 1:1 Evict + MakeResident WDDM re-promotion out of System RAM.
-							if (a_collectDedicatedForPromote && kind == 2u && a_dedCount < a_dedMax) {
-								bool dupDed = false;
-								for (std::uint32_t k = 0; k < a_dedCount; ++k) {
-									if (a_dedHeaps[k] == verified) {
-										dupDed = true;
-										break;
-									}
-								}
-								if (!dupDed) {
-									verified->AddRef();
-									a_dedHeaps[a_dedCount++] = verified;
-								}
 							}
 
 							if (!keptRef) {
@@ -1634,8 +1668,6 @@ namespace STQC
 			ID3D12Pageable*          prioHeaps[512]{};
 			D3D12_RESIDENCY_PRIORITY prioVals[512]{};
 			std::uint32_t            prioCount    = 0;
-			ID3D12Pageable*          dedHeaps[256]{};
-			std::uint32_t            dedCount     = 0;
 
 			__try {
 				const auto* renderCore = *g_renderCorePtr;
@@ -1701,14 +1733,10 @@ namespace STQC
 									CollectBlockAllocatorHeapsSEH(
 										*holder,
 										D3D12_RESIDENCY_PRIORITY_HIGH,
-										true,
 										prioHeaps,
 										prioVals,
 										prioCount,
-										512u,
-										dedHeaps,
-										dedCount,
-										256u);
+										512u);
 								}
 							}
 						}
@@ -1733,14 +1761,10 @@ namespace STQC
 								CollectBlockAllocatorHeapsSEH(
 									*holder,
 									D3D12_RESIDENCY_PRIORITY_HIGH,
-									true,
 									prioHeaps,
 									prioVals,
 									prioCount,
-									512u,
-									dedHeaps,
-									dedCount,
-									256u);
+									512u);
 							}
 						}
 					}
@@ -1754,14 +1778,10 @@ namespace STQC
 					CollectBlockAllocatorHeapsSEH(
 						alloc438,
 						D3D12_RESIDENCY_PRIORITY_HIGH,
-						false,
 						prioHeaps,
 						prioVals,
 						prioCount,
-						512u,
-						dedHeaps,
-						dedCount,
-						256u);
+						512u);
 				}
 
 				const auto* gpuMgr = *reinterpret_cast<const std::uint8_t* const*>(devWrap + 0x430);
@@ -1774,40 +1794,20 @@ namespace STQC
 							CollectBlockAllocatorHeapsSEH(
 								blk,
 								D3D12_RESIDENCY_PRIORITY_NORMAL,
-								false,
 								prioHeaps,
 								prioVals,
 								prioCount,
-								512u,
-								dedHeaps,
-								dedCount,
-								256u);
+								512u);
 						}
 					}
 				}
 
-				// Step 5: Elevate residency priority via ID3D12Device1::SetResidencyPriority AND run
-				// balanced 1:1 Evict -> MakeResident on Render-Thread-exclusive dedicated heaps while GPU is
-				// idle to force WDDM VidMm to migrate demoted LOCAL pages out of System RAM back to VRAM.
+				// Step 5: Priority hints only. STQC cannot guarantee re-residency of engine-owned heaps.
 				auto* rawDev = *reinterpret_cast<IUnknown* const*>(devWrap + 0x418);
 				if (rawDev && SUCCEEDED(rawDev->QueryInterface(__uuidof(ID3D12Device1), reinterpret_cast<void**>(&dev1))) && dev1) {
 					if (prioCount > 0) {
 						if (SUCCEEDED(dev1->SetResidencyPriority(prioCount, prioHeaps, prioVals))) {
 							a_out.prioRaisedHeaps = prioCount;
-						}
-					}
-					for (std::uint32_t i = 0; i < dedCount; ++i) {
-						ID3D12Pageable* p = dedHeaps[i];
-						const HRESULT hrEv = dev1->Evict(1, &p);
-						if (SUCCEEDED(hrEv)) {
-							const HRESULT hrMr = dev1->MakeResident(1, &p);
-							if (SUCCEEDED(hrMr)) {
-								++a_out.promotedDedHeaps;
-							} else {
-								a_out.makeResHr = hrMr;
-							}
-						} else {
-							a_out.evictHr = hrEv;
 						}
 					}
 				}
@@ -1820,11 +1820,6 @@ namespace STQC
 				slMapLock.Unlock();
 			}
 
-			for (std::uint32_t i = 0; i < dedCount; ++i) {
-				if (dedHeaps[i]) {
-					dedHeaps[i]->Release();
-				}
-			}
 			for (std::uint32_t i = 0; i < prioCount; ++i) {
 				if (prioHeaps[i]) {
 					prioHeaps[i]->Release();
@@ -1859,17 +1854,25 @@ namespace STQC
 			const auto reqSeq  = g_rtPurgeReqSeq.load(std::memory_order_acquire);
 			const auto doneSeq = g_rtPurgeDoneSeq.load(std::memory_order_relaxed);
 			if (reqSeq != doneSeq) {
+				// Defer rather than waiting for a tick which may itself need the render thread.
+				std::unique_lock gate{ g_streamerGate, std::try_to_lock };
+				if (!gate.owns_lock() ||
+				    reqSeq != g_rtPurgeReqSeq.load(std::memory_order_acquire) ||
+				    reqSeq == g_rtPurgeDoneSeq.load(std::memory_order_acquire)) {
+					return;
+				}
+				const auto label = g_rtPurgeLabel.load(std::memory_order_acquire);
 				const auto vramBefore = QueryDxgiVram();
-				g_rtPurgeInProgress.store(true, std::memory_order_release);
 				RtPurgeStats stats{};
 				ExecuteRenderThreadDeepPurgeSEH(stats);
-				g_rtPurgeInProgress.store(false, std::memory_order_release);
+				PublishPoolSnapshot(stats.after);
 				g_rtPurgeDoneSeq.store(reqSeq, std::memory_order_release);
+				gate.unlock();
 				const auto vramAfter = QueryDxgiVram();
 
 				REX::INFO(
-					"STQC: [RT-PURGE {}] ok={} rgPurged={} | Local {}->{} MB (Budget {} MB, {}%) | Shared {}->{} MB | d3d12ma {}/{} -> {}/{} MB | rgSlabs {}({}MB)->{}({}MB) slSlabs {}({}MB)->{}({}MB) gmSlabs {}({}MB)->{}({}MB) | prioUp={} promotedDed={} (ev=0x{:X} mr=0x{:X})",
-					g_rtPurgeLabel ? g_rtPurgeLabel : "Purge",
+					"STQC: [RT-PURGE {}] ok={} rgPurged={} | Local {}->{} MB (Budget {} MB, {}%) | Shared {}->{} MB | d3d12ma {}/{} -> {}/{} MB | rgSlabs {}({}MB)->{}({}MB) slSlabs {}({}MB)->{}({}MB) gmSlabs {}({}MB)->{}({}MB) | prioUp={}",
+					label,
 					stats.ok,
 					stats.rgPurged,
 					vramBefore.localUsageMB,
@@ -1894,10 +1897,7 @@ namespace STQC
 					stats.before.gpuMgrMB,
 					stats.after.gpuMgrSlabs,
 					stats.after.gpuMgrMB,
-					stats.prioRaisedHeaps,
-					stats.promotedDedHeaps,
-					static_cast<std::uint32_t>(stats.evictHr),
-					static_cast<std::uint32_t>(stats.makeResHr));
+					stats.prioRaisedHeaps);
 				return;
 			}
 
@@ -1912,6 +1912,14 @@ namespace STQC
 				if (last == 0 || (now - last) >= 5000ULL) {
 					g_lastProactivePrioBoostMs.store(now, std::memory_order_relaxed);
 					BoostHotSlabsResidencySEH();
+					static std::uint64_t lastSample = 0;
+					if (g_vramWatchdogDebugLog.load(std::memory_order_relaxed) &&
+					    (lastSample == 0 || now - lastSample >= 30000ULL)) {
+						GpuPoolTelemetry sample{};
+						ReadGpuPoolTelemetrySEH(sample);
+						PublishPoolSnapshot(sample);
+						lastSample = now;
+					}
 				}
 			}
 		}
@@ -1943,43 +1951,6 @@ namespace STQC
 			}
 		}
 
-		[[nodiscard]] RE::Setting* FindEngineSettingHook(std::string_view a_key) noexcept
-		{
-			if (auto* ini = RE::INISettingCollection::GetSingleton()) {
-				if (auto* s = ini->GetSetting(a_key)) {
-					return s;
-				}
-			}
-			if (auto* pref = RE::INIPrefSettingCollection::GetSingleton()) {
-				if (auto* s = pref->GetSetting(a_key)) {
-					return s;
-				}
-			}
-			return nullptr;
-		}
-
-		template <class T>
-		[[nodiscard]] T ReadEngineSettingHook(std::string_view a_key, T a_default) noexcept
-		{
-			if (auto* s = FindEngineSettingHook(a_key)) {
-				if (s->Is<T>()) {
-					return s->GetValue(a_default);
-				}
-			}
-			return a_default;
-		}
-
-		template <class T>
-		bool WriteEngineSettingHook(std::string_view a_key, T a_value) noexcept
-		{
-			if (auto* s = FindEngineSettingHook(a_key)) {
-				if (s->Is<T>()) {
-					return s->SetValue(a_value);
-				}
-			}
-			return false;
-		}
-
 		// v3.1.1: Writes a Display INI setting AND invokes Starfield's real OnDisplaySettingChanged
 		// callback (0x14083CF60) atomically on Starfield's Main Thread via SFSE::TaskInterface.
 		// Required because Starfield's per-frame loop never re-reads uiFrameGenerationTech:Display
@@ -1988,7 +1959,7 @@ namespace STQC
 		template <class T>
 		bool WriteDisplaySettingAndNotify(std::string_view a_key, T a_value) noexcept
 		{
-			auto* s = FindEngineSettingHook(a_key);
+			auto* s = FindEngineSetting(a_key);
 			if (!s || !s->Is<T>()) {
 				return false;
 			}
@@ -2009,6 +1980,9 @@ namespace STQC
 
 		void RestoreWatchdogIgnoreBudgetIfNeeded() noexcept
 		{
+			if (g_purgeBoost.load(std::memory_order_relaxed) != 0) {
+				return;
+			}
 			if (g_watchdogSuspendedIgnoreBudget.exchange(false, std::memory_order_acq_rel)) {
 				WriteEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, true);
 			}
@@ -2016,7 +1990,8 @@ namespace STQC
 
 		// -------------------------------------------------------------------------
 		// v3.0.0NV Adjustment 1: Passive DLSS / NVIDIA Override Runtime Detector
-		// Dynamically resolves version.dll (zero static IAT) and inspects loaded
+		// Resolves the Unicode version APIs dynamically. CommonLib still imports
+		// the ANSI version APIs independently. Inspects loaded
 		// modules for nvngx_dlss.dll, ProgramData\NVIDIA\NGX\models\dlss\*.bin,
 		// and sl.dlss.dll / sl.interposer.dll.
 		// -------------------------------------------------------------------------
@@ -2029,54 +2004,9 @@ namespace STQC
 			a_outMajor = 0;
 			a_outMinor = 0;
 			a_outPatch = 0;
-			if (!a_path || a_path[0] == L'\0') {
-				return false;
-			}
-
-			using GetVerSizeFn = DWORD(WINAPI*)(LPCWSTR, LPDWORD);
-			using GetVerInfoFn = BOOL(WINAPI*)(LPCWSTR, DWORD, DWORD, LPVOID);
-			using VerQueryFn   = BOOL(WINAPI*)(LPCVOID, LPCWSTR, LPVOID*, PUINT);
-
-			static std::once_flag s_verOnce;
-			static GetVerSizeFn   s_getVerSize = nullptr;
-			static GetVerInfoFn   s_getVerInfo = nullptr;
-			static VerQueryFn     s_verQuery   = nullptr;
-
-			std::call_once(s_verOnce, []() {
-				HMODULE verMod = GetModuleHandleW(L"version.dll");
-				if (!verMod) {
-					verMod = LoadLibraryW(L"version.dll");
-				}
-				if (verMod) {
-					s_getVerSize = reinterpret_cast<GetVerSizeFn>(GetProcAddress(verMod, "GetFileVersionInfoSizeW"));
-					s_getVerInfo = reinterpret_cast<GetVerInfoFn>(GetProcAddress(verMod, "GetFileVersionInfoW"));
-					s_verQuery   = reinterpret_cast<VerQueryFn>(GetProcAddress(verMod, "VerQueryValueW"));
-				}
-			});
-
-			if (!s_getVerSize || !s_getVerInfo || !s_verQuery) {
-				return false;
-			}
-
-			DWORD handle = 0;
-			const DWORD infoSize = s_getVerSize(a_path, &handle);
-			if (infoSize == 0 || infoSize > 262144u) {
-				return false;
-			}
-
-			std::vector<std::uint8_t> buf(infoSize);
-			if (!s_getVerInfo(a_path, 0, infoSize, buf.data())) {
-				return false;
-			}
-
-			LPVOID fixedPtr = nullptr;
-			UINT   fixedLen = 0;
-			if (!s_verQuery(buf.data(), L"\\", &fixedPtr, &fixedLen) || !fixedPtr || fixedLen < sizeof(VS_FIXEDFILEINFO)) {
-				return false;
-			}
-
-			const auto* ffi = reinterpret_cast<const VS_FIXEDFILEINFO*>(fixedPtr);
-			if (ffi->dwSignature != 0xFEEF04BDu) {
+			const ModuleVersion version{ a_path };
+			const auto* ffi = version.FixedInfo();
+			if (!ffi) {
 				return false;
 			}
 
@@ -2112,20 +2042,7 @@ namespace STQC
 			info.fsr3FrameGenActive = (info.frameGenTech == 2u);
 			info.anyFrameGenActive  = (info.frameGenTech == 1u || info.frameGenTech == 2u);
 
-			// Passive OptiScaler detection (handles renamed proxy DLLs like dxgi.dll/winmm.dll/nvngx.dll)
-			{
-				wchar_t exeBuf[MAX_PATH]{};
-				const DWORD exeLen = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
-				if (exeLen > 0 && exeLen < MAX_PATH) {
-					std::error_code ec;
-					const auto      gameDir = std::filesystem::path(exeBuf).parent_path();
-					if (std::filesystem::exists(gameDir / L"OptiScaler.ini", ec) ||
-					    std::filesystem::exists(gameDir / L"OptiScaler.dll", ec)) {
-						info.optiScalerDetected = true;
-					}
-				}
-			}
-
+			std::string optiModule;
 			std::string dlssSourcePath;
 			bool        haveOverrideVersion = false;
 			bool        haveSlDlssVersion   = false;
@@ -2225,9 +2142,10 @@ namespace STQC
 								info.xessPatch = pat;
 							}
 						}
-						// 5. OptiScaler module check (in case loaded from a non-root plugin path)
-						if (modName.find(L"optiscaler") != std::wstring::npos) {
+						// 5. Only loaded modules count; an INI can outlive the installation.
+						if (!info.optiScalerDetected && ModuleVersion::IsOptiScaler(modName, me.szExePath)) {
 							info.optiScalerDetected = true;
+							optiModule = WideToAscii(me.szModule);
 						}
 					} while (Module32NextW(snap, &me));
 				}
@@ -2268,7 +2186,7 @@ namespace STQC
 					(info.dlssActive && (info.driverOverrideActive || info.isDlss4Transformer) && info.isLegacyStreamline)
 						? " [LEGACY SL2.2 + DLSS4/OVERRIDE MISMATCH]"
 						: "";
-				const char* optiTag = info.optiScalerDetected ? " | optiscaler=true" : "";
+				const auto optiTag = info.optiScalerDetected ? " | optiscaler=true (" + optiModule + ")" : std::string{};
 				const char* fgName  =
 					info.dlssFrameGenActive ? "DLSS-G" :
 					info.fsr3FrameGenActive ? "FSR3-FG" : "Off";
@@ -2315,6 +2233,23 @@ namespace STQC
 			return info;
 		}
 
+		bool UpdateMenuUpscalerLocked(bool a_keep) noexcept
+		{
+			constexpr auto key = "bTempMenusCanDisableUpscalers:Display"sv;
+			if (a_keep) {
+				if (!ReadEngineSettingHook(key, true)) {
+					return true;
+				}
+				if (WriteEngineSettingHook(key, false)) {
+					g_restoreMenuUpscaler = true;
+					return true;
+				}
+			} else if (g_restoreMenuUpscaler && WriteEngineSettingHook(key, true)) {
+				g_restoreMenuUpscaler = false;
+			}
+			return false;
+		}
+
 		// Re-checks lazily loaded DLSS/NGX override modules during gameplay and enforces
 		// Auto KeepUpscalerInMenus (Adjustment #2) as soon as DLSS 4 / Driver Override loads.
 		void PollDlssAutoGuard(std::uint64_t a_now) noexcept
@@ -2337,42 +2272,27 @@ namespace STQC
 				cached = g_cachedDlssInfo;
 			}
 
-			const bool needRescan =
-				(liveUpscaler != cached.upscalingTech) ||
-				(liveFg != cached.frameGenTech) ||
-				(liveUpscaler == 4u && !cached.dlssModuleLoaded) ||
-				(liveUpscaler == 4u && !cached.driverOverrideActive && !cached.isDlss4Transformer && cached.dlssMajor <= 3u);
+			// Serialized by g_vramMutex. A loaded stock DLSS 3 DLL is a final result.
+			// Bound retries for wrappers that never load nvngx_dlss.dll, too.
+			static unsigned missingModuleRetries = 0;
+			const bool changed = liveUpscaler != cached.upscalingTech || liveFg != cached.frameGenTech;
+			if (changed || cached.dlssModuleLoaded || liveUpscaler != 4u) {
+				missingModuleRetries = 0;
+			}
+			const bool needRescan = changed ||
+				(liveUpscaler == 4u && !cached.dlssModuleLoaded && missingModuleRetries < 3);
 
 			if (!needRescan) {
 				g_lastDlssRefreshMs.store(a_now, std::memory_order_relaxed);
 				return;
 			}
 
+			if (!changed) {
+				++missingModuleRetries;
+			}
 			const auto updated = RefreshDlssRuntimeInfoImpl(false);
 			if (g_keepUpscalerMode.load(std::memory_order_relaxed) == 2) {
-				const bool shouldForce = updated.NeedsOverrideProtection();
-				const bool wasForced   = g_stqcForcedKeepUpscaler.load(std::memory_order_acquire);
-				if (shouldForce && !wasForced) {
-					if (WriteEngineSettingHook<bool>("bTempMenusCanDisableUpscalers:Display"sv, false)) {
-						g_stqcForcedKeepUpscaler.store(true, std::memory_order_release);
-						REX::INFO(
-							"STQC v{}: [Upscaler Auto-Guard] Active temporal upscaler/FG detected ({}, tech={}, fg={}) -> enforced bTempMenusCanDisableUpscalers=0 to prevent post-menu context churn & VRAM leaks.",
-							Version::DISPLAY,
-							updated.UpscalerName(),
-							updated.upscalingTech,
-							updated.frameGenTech);
-					}
-				} else if (!shouldForce && wasForced) {
-					if (WriteEngineSettingHook<bool>("bTempMenusCanDisableUpscalers:Display"sv, true)) {
-						g_stqcForcedKeepUpscaler.store(false, std::memory_order_release);
-						REX::INFO(
-							"STQC v{}: [Upscaler Auto-Guard] No temporal upscaler/FG active ({}, tech={}, fg={}) -> restored vanilla bTempMenusCanDisableUpscalers=1.",
-							Version::DISPLAY,
-							updated.UpscalerName(),
-							updated.upscalingTech,
-							updated.frameGenTech);
-					}
-				}
+				UpdateMenuUpscalerLocked(updated.NeedsOverrideProtection());
 			}
 		}
 
@@ -2432,6 +2352,13 @@ namespace STQC
 						static_cast<int>(a_engState));
 				}
 			}
+		}
+
+		void RefreshDecayGateLocked() noexcept
+		{
+			g_surgicalDecayEnabled = g_menuLagFixEnabled.load(std::memory_order_relaxed) &&
+				!g_menuDecayYielding.load(std::memory_order_relaxed) &&
+				g_purgeBoost.load(std::memory_order_relaxed) == 0;
 		}
 
 		void PollVramWatchdog() noexcept
@@ -2523,6 +2450,10 @@ namespace STQC
 			const auto engSnap  = ReadEngineBudgetSnapshot();
 			const auto engState = engSnap.valid ? engSnap.budgetState : static_cast<std::uint8_t>(1);
 			PollDlssAutoGuard(now);
+			std::unique_lock budgetLock{ g_purgeMutex, std::try_to_lock };
+			if (!budgetLock.owns_lock()) {
+				return;
+			}
 
 			if (!g_vramWatchdogEnabled.load(std::memory_order_relaxed)) {
 				g_panicBoost.store(0, std::memory_order_relaxed);
@@ -2535,7 +2466,7 @@ namespace STQC
 				const bool          nowYielding   = (pct >= yieldEnterPct);
 				g_menuDecayYielding.store(nowYielding, std::memory_order_release);
 				const bool purgeActive = g_purgeBoost.load(std::memory_order_relaxed) > 0;
-				g_surgicalDecayEnabled = (g_menuLagFixEnabled.load(std::memory_order_relaxed) && !nowYielding && !purgeActive) ? 1 : 0;
+				RefreshDecayGateLocked();
 				UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, 0, purgeActive);
 				return;
 			}
@@ -2675,7 +2606,7 @@ namespace STQC
 				}
 			}
 			const bool purgeActive = g_purgeBoost.load(std::memory_order_relaxed) > 0;
-			g_surgicalDecayEnabled = (g_menuLagFixEnabled.load(std::memory_order_relaxed) && !nowYielding && !purgeActive) ? 1 : 0;
+			RefreshDecayGateLocked();
 			UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, currentBoost, purgeActive);
 		}
 
@@ -2692,7 +2623,6 @@ namespace STQC
 
 		void RestoreFgDamperIfActive() noexcept
 		{
-			std::scoped_lock lock{ g_fgDamperMutex };
 			g_fgDamperUntilMs.store(0, std::memory_order_release);
 			if (g_fgDamperActive) {
 				WriteEngineSettingHook<std::uint32_t>("uiMaximumIncreasePerIterationScreenSize:Textures"sv, g_fgDamperOrigMaxInc);
@@ -2701,25 +2631,14 @@ namespace STQC
 			}
 		}
 
-		void CancelFgDamperWithoutRestore() noexcept
-		{
-			std::scoped_lock lock{ g_fgDamperMutex };
-			g_fgDamperUntilMs.store(0, std::memory_order_release);
-			g_fgDamperActive = false;
-		}
-
 		void PollFgDamper(std::uint64_t a_now) noexcept
 		{
-			if (g_purgeBoost.load(std::memory_order_relaxed) > 0) {
-				return;
-			}
-			const auto until = g_fgDamperUntilMs.load(std::memory_order_acquire);
-			if (until == 0 && !g_fgDamperActive) {
+			if (!g_fgDamperUntilMs.load(std::memory_order_acquire)) {
 				return;
 			}
 
-			std::unique_lock lock{ g_fgDamperMutex, std::try_to_lock };
-			if (!lock.owns_lock()) {
+			std::unique_lock lock{ g_purgeMutex, std::try_to_lock };
+			if (!lock.owns_lock() || g_purgeStage != PurgeStage::Idle) {
 				return;
 			}
 
@@ -2822,8 +2741,9 @@ namespace STQC
 					vram.localUsageMB >= vram.localBudgetMB &&
 					engBefore.pendingEvictBytes > 0;
 				if (corrupt || hardOverBudget) {
-					(void)_InterlockedExchange64(g_pendingEvictPtr, 0);
-					clearedPending = true;
+					// Do not erase fresh eviction accounting published since the snapshot.
+					clearedPending = _InterlockedCompareExchange64(g_pendingEvictPtr, 0,
+						engBefore.pendingEvictBytes) == engBefore.pendingEvictBytes;
 				}
 			}
 			if (g_purgeOrigIgnoreBudget) {
@@ -2838,7 +2758,7 @@ namespace STQC
 			}
 
 			g_purgeBoost.store(6, std::memory_order_relaxed);
-			g_surgicalDecayEnabled = 0;
+			RefreshDecayGateLocked();
 			g_consecutiveSlowTicks.store(0, std::memory_order_relaxed);
 			WriteEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, 2048u);
 			const bool rtPurgeReady = g_rtPurgeHookInstalled.load(std::memory_order_acquire);
@@ -2891,8 +2811,7 @@ namespace STQC
 				RestoreWatchdogIgnoreBudgetIfNeeded();
 			}
 
-			const bool yielding    = g_menuDecayYielding.load(std::memory_order_acquire);
-			g_surgicalDecayEnabled = (g_menuLagFixEnabled.load(std::memory_order_relaxed) && !yielding) ? 1 : 0;
+			RefreshDecayGateLocked();
 
 			g_purgeStage        = PurgeStage::Idle;
 			g_purgeStageRtDone  = false;
@@ -2908,8 +2827,7 @@ namespace STQC
 
 			const auto vram = QueryDxgiVram();
 			const auto eng  = ReadEngineBudgetSnapshot();
-			GpuPoolTelemetry pools{};
-			ReadGpuPoolTelemetrySEH(pools);
+			const auto pools = GetPoolSnapshot();
 			REX::INFO(
 				"STQC: [EMERGENCY PURGE] Complete! Local {} -> {} MB (Budget {} MB, {}%) | Shared {} -> {} MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | state={} pendingEvict={} MB — textures streaming back to active preset.",
 				g_purgeStartLocalMB,
@@ -2955,12 +2873,13 @@ namespace STQC
 			const auto now = NowMs();
 
 			if (g_purgeStage == PurgeStage::Idle) {
+				const std::int32_t vk = g_purgeHotkeyVK.load(std::memory_order_relaxed);
 				if (g_isLoadingMenuOpen.load(std::memory_order_acquire)) {
+					g_purgeKeyWasDown = vk > 0 && (GetAsyncKeyState(vk) & 0x8000) != 0;
 					return;
 				}
 
 				// 1. Check manual hotkey (3s cooldown)
-				const std::int32_t vk = g_purgeHotkeyVK.load(std::memory_order_relaxed);
 				if (vk > 0 && vk <= 255) {
 					if (!IsGameWindowForeground()) {
 						(void)GetAsyncKeyState(vk);
@@ -2968,8 +2887,7 @@ namespace STQC
 					} else {
 						const SHORT keyState   = GetAsyncKeyState(vk);
 						const bool  isDown     = (keyState & 0x8000) != 0;
-						const bool  wasPressed = (keyState & 0x0001) != 0;
-						const bool  trigger    = !g_purgeKeyWasDown && (isDown || wasPressed);
+						const bool  trigger    = !g_purgeKeyWasDown && isDown;
 						g_purgeKeyWasDown      = isDown;
 
 						if (trigger && (g_lastPurgeFinishMs == 0 || (now - g_lastPurgeFinishMs) >= 3000ULL)) {
@@ -2997,8 +2915,14 @@ namespace STQC
 			if (g_purgePendingMainTasks.load(std::memory_order_acquire) > 0u && elapsed < 4000ULL) {
 				return;
 			}
-			if (IsRenderThreadPurgePending() && (now - g_purgeRtWaitStartMs) < 3500ULL) {
-				return;
+			if (IsRenderThreadPurgePending()) {
+				if ((now - g_purgeRtWaitStartMs) < 3500ULL) {
+					return;
+				}
+				// The tick owns the shared gate: this request cannot be executing.
+				// Retire it before changing stages so it cannot run after the reset.
+				g_rtPurgeDoneSeq.store(g_rtPurgeReqSeq.load(std::memory_order_acquire), std::memory_order_release);
+				REX::WARN("STQC: Timed out waiting for render-thread purge; skipped this pass.");
 			}
 
 			++g_purgeStageTicks;
@@ -3037,7 +2961,7 @@ namespace STQC
 
 				if (flushReady) {
 					// v3.1.2 Pass 1: Run Render-Thread Deep Purge (GPU queue flush + DeferredRelease drain +
-					// RenderGraphResourcePool::PurgeAll + zero-grace empty-slab destruction + WDDM re-promotion)
+					// RenderGraphResourcePool::PurgeAll + zero-grace empty-slab destruction + residency hints)
 					// BEFORE Stage 2 resets the upscaler so all freed texture/FG/RG slabs are reclaimed immediately.
 					if (g_rtPurgeHookInstalled.load(std::memory_order_acquire) && !g_purgeStageRtDone) {
 						g_purgeStageRtDone = true;
@@ -3105,7 +3029,7 @@ namespace STQC
 
 				if ((elapsed >= minStage2Ms && g_purgeStageTicks >= minStage2Ticks) ||
 				    (elapsed >= 3500ULL && g_purgeStageTicks >= 3u)) {
-					// v3.1.2 Pass 2: Drain the destroyed upscaler/CAS RenderGraph slabs & re-promote
+					// v3.1.2 Pass 2: Drain the destroyed upscaler/CAS RenderGraph slabs & reprioritize
 					// surviving heaps right BEFORE Stage 3 recreates DLSS/FSR/XeSS in clean VRAM.
 					if (g_rtPurgeHookInstalled.load(std::memory_order_acquire) && !g_purgeStageRtDone) {
 						g_purgeStageRtDone = true;
@@ -3376,14 +3300,16 @@ namespace STQC
 				}
 			}
 
-			HealCorruptPendingEvictFast(tickNow);
-			PollVramWatchdog();
-			PollEmergencyPurge(autoPurgeReady, lastTickGap);
-			PollFgDamper(tickNow);
-			RefreshMenuDecayCooldownFlag();
-
-			if (g_rtPurgeInProgress.load(std::memory_order_acquire) || ShouldPauseStreamer()) {
-				if (!g_rtPurgeInProgress.load(std::memory_order_relaxed)) {
+			std::shared_lock gate{ g_streamerGate, std::try_to_lock };
+			if (gate.owns_lock()) {
+				HealCorruptPendingEvictFast(tickNow);
+				PollVramWatchdog();
+				PollEmergencyPurge(autoPurgeReady, lastTickGap);
+				PollFgDamper(tickNow);
+				RefreshMenuDecayCooldownFlag();
+			}
+			if (!gate.owns_lock() || ShouldPauseStreamer()) {
+				if (gate.owns_lock()) {
 					g_skippedTicks.fetch_add(1, std::memory_order_relaxed);
 				}
 				// CRITICAL: mirror the epilogue of 0x142A4BAE0 so the streamer's
@@ -3530,51 +3456,6 @@ namespace STQC
 			}
 		};
 
-		// -------------------------------------------------------------------------
-		// Minimal, deterministic x86-64 code builder for our native trampoline stubs.
-		// -------------------------------------------------------------------------
-		struct CodeBuf
-		{
-			std::vector<std::uint8_t> bytes;
-
-			void emit(std::initializer_list<std::uint8_t> a_list)
-			{
-				bytes.insert(bytes.end(), a_list.begin(), a_list.end());
-			}
-
-			void emitI32(std::int32_t a_val)
-			{
-				const auto offset = bytes.size();
-				bytes.resize(offset + sizeof(a_val));
-				std::memcpy(bytes.data() + offset, &a_val, sizeof(a_val));
-			}
-
-			void emitU64(std::uint64_t a_val)
-			{
-				const auto offset = bytes.size();
-				bytes.resize(offset + sizeof(a_val));
-				std::memcpy(bytes.data() + offset, &a_val, sizeof(a_val));
-			}
-
-			[[nodiscard]] std::size_t emitRel8Branch(std::uint8_t a_opcode)
-			{
-				bytes.push_back(a_opcode);
-				const std::size_t dispPos = bytes.size();
-				bytes.push_back(0x00);
-				return dispPos;
-			}
-
-			[[nodiscard]] bool patchRel8(std::size_t a_dispPos, std::size_t a_targetPos) noexcept
-			{
-				const auto rel = static_cast<std::intptr_t>(a_targetPos) - static_cast<std::intptr_t>(a_dispPos + 1);
-				if (rel < -128 || rel > 127) {
-					return false;
-				}
-				bytes[a_dispPos] = static_cast<std::uint8_t>(static_cast<std::int8_t>(rel));
-				return true;
-			}
-		};
-
 		[[nodiscard]] bool VerifyBytes(std::uintptr_t a_addr, std::span<const std::uint8_t> a_expected) noexcept
 		{
 			return std::memcmp(reinterpret_cast<const void*>(a_addr), a_expected.data(), a_expected.size()) == 0;
@@ -3589,12 +3470,16 @@ namespace STQC
 				return false;
 			}
 
-			std::vector<std::uint8_t> patch(a_totalLen, 0x90);
+			std::array<std::uint8_t, 32> patch;
+			if (a_totalLen < 5 || a_totalLen > patch.size()) {
+				return false;
+			}
+			patch.fill(0x90);
 			patch[0] = a_opcode;
 			const auto rel32 = static_cast<std::int32_t>(rel);
 			std::memcpy(patch.data() + 1, &rel32, sizeof(rel32));
 
-			return REL::WriteSafe(a_site, std::span<const std::uint8_t>{ patch });
+			return REL::WriteSafe(a_site, patch.data(), a_totalLen);
 		}
 
 		[[nodiscard]] bool WriteCall5WithNops(std::uintptr_t a_site, std::size_t a_totalLen, std::uintptr_t a_stub)
@@ -3617,8 +3502,30 @@ namespace STQC
 			return reinterpret_cast<std::uintptr_t>(mem);
 		}
 
+		// Only for verified 5-byte direct calls/jumps. Publish before redirecting the site.
+		template <class Fn>
+		Fn OriginalTarget(std::uintptr_t a_site) noexcept
+		{
+			std::int32_t displacement;
+			std::memcpy(&displacement, reinterpret_cast<const void*>(a_site + 1), sizeof(displacement));
+			return reinterpret_cast<Fn>(a_site + 5 + displacement);
+		}
+
 		bool InstallSmartCapCaptureHooks(std::uintptr_t a_base)
 		{
+			static constexpr std::uint8_t kTableLoad[] = {
+				0x48, 0x8B, 0x2D, 0x46, 0x23, 0x7B, 0x03
+			};
+			static_assert(0x02A488DB + sizeof(kTableLoad) + 0x037B2346 == kRvaTexBlockTable);
+			static constexpr std::uint8_t kHandleLimit[] = {
+				0x48, 0x8B, 0x45, 0x38, 0x48, 0xC1, 0xE8, 0x17, 0x25, 0xFF, 0xFF, 0x7F, 0x00
+			};
+			static constexpr std::uint8_t kSlotMap[] = {
+				0x48, 0x8B, 0x45, 0x20, 0x83, 0xE1, 0x3F, 0x49, 0xC1, 0xE9, 0x06
+			};
+			static constexpr std::uint8_t kBlockLoad[] = {
+				0x48, 0x8B, 0x45, 0x48, 0x44, 0x8B, 0xC1, 0x4A, 0x8B, 0x14, 0xC8
+			};
 			static constexpr std::uint8_t kExpBA2Commit[] = { 0xE8, 0x43, 0x8C, 0x43, 0x00 };  // call 0x1428FAF60
 			static constexpr std::uint8_t kExpBind1[]     = { 0xE8, 0x58, 0xF4, 0x10, 0x00 };  // call 0x142A087B0
 			static constexpr std::uint8_t kExpBind2[]     = { 0xE8, 0xA3, 0xF1, 0x10, 0x00 };  // call 0x142A087B0
@@ -3627,7 +3534,11 @@ namespace STQC
 			const auto addrBind1 = a_base + kRvaBindTexCall1;
 			const auto addrBind2 = a_base + kRvaBindTexCall2;
 
-			if (!VerifyBytes(addrBA2, kExpBA2Commit) ||
+			if (!VerifyBytes(a_base + 0x02A488DB, kTableLoad) ||
+			    !VerifyBytes(a_base + 0x02A48931, kHandleLimit) ||
+			    !VerifyBytes(a_base + 0x02A48961, kSlotMap) ||
+			    !VerifyBytes(a_base + 0x02A48985, kBlockLoad) ||
+			    !VerifyBytes(addrBA2, kExpBA2Commit) ||
 			    !VerifyBytes(addrBind1, kExpBind1) ||
 			    !VerifyBytes(addrBind2, kExpBind2)) {
 				REX::WARN("STQC: Starfield.exe signature mismatch for SmartCap capture hooks — falling back to uniform offset mode.");
@@ -3639,6 +3550,9 @@ namespace STQC
 				g_ba2MetaByTexId.reserve(16384);
 			}
 
+			g_origBA2Commit    = OriginalTarget<BA2CommitFn>(addrBA2);
+			g_origBindTexDesc1 = OriginalTarget<BindTexDescFn>(addrBind1);
+			g_origBindTexDesc2 = OriginalTarget<BindTexDescFn>(addrBind2);
 			auto& tramp   = REL::GetTrampoline();
 			const auto o0 = tramp.write_call<5>(addrBA2, &Hook_BA2Commit);
 			const auto o1 = tramp.write_call<5>(addrBind1, &Hook_BindTexDesc1);
@@ -3648,10 +3562,6 @@ namespace STQC
 				REX::ERROR("STQC: Failed to install SmartCap capture CALL5 hooks.");
 				return false;
 			}
-
-			g_origBA2Commit    = reinterpret_cast<BA2CommitFn>(o0);
-			g_origBindTexDesc1 = reinterpret_cast<BindTexDescFn>(o1);
-			g_origBindTexDesc2 = reinterpret_cast<BindTexDescFn>(o2);
 
 			REX::INFO("STQC: Installed v2.0 SmartCap capture hooks (BA2Commit @ 0x{:X}, BindTexDesc @ 0x{:X}).", o0, o1);
 			return true;
@@ -3768,8 +3678,9 @@ namespace STQC
 			const auto helperAddr = reinterpret_cast<std::uint64_t>(&ComputeSmartDegrade);
 
 			// --- Stub 1 (DegradeLevel_Calc1): edi = ComputeSmartDegrade([caller_rsp+0x68], cx, [rdi+1]) ---
-			// Stack: call pushes 8; 5 pushes = +0x28; sub rsp, 0x20 -> total +0x50 -> handle at [rsp+0xB8], 16-byte aligned!
+			// Stack: return + five GPR pushes + shadow = 0x50, plus the aligned XMM/RCX save area.
 			CodeBuf stub1;
+			stub1.preserveVolatiles(false, true);
 			stub1.emit({ 0x52 });                                            // push rdx (live currentDegrade)
 			stub1.emit({ 0x41, 0x50 });                                      // push r8
 			stub1.emit({ 0x41, 0x51 });                                      // push r9
@@ -3778,7 +3689,8 @@ namespace STQC
 			stub1.emit({ 0x48, 0x83, 0xEC, 0x20 });                          // sub rsp, 20h
 			stub1.emit({ 0x44, 0x0F, 0xB6, 0x47, 0x01 });                    // movzx r8d, byte ptr [rdi+1]
 			stub1.emit({ 0x0F, 0xB7, 0xD1 });                                // movzx edx, cx
-			stub1.emit({ 0x8B, 0x8C, 0x24, 0xB8, 0x00, 0x00, 0x00 });        // mov ecx, dword ptr [rsp+0B8h]
+			stub1.emit({ 0x8B, 0x8C, 0x24 });
+			stub1.emitI32(0x68 + 0x50 + CodeBuf::kCalc1Space);
 			stub1.emit({ 0x48, 0xB8 });                                      // movabs rax, &ComputeSmartDegrade
 			stub1.emitU64(helperAddr);
 			stub1.emit({ 0xFF, 0xD0 });                                      // call rax
@@ -3789,10 +3701,12 @@ namespace STQC
 			stub1.emit({ 0x41, 0x59 });                                      // pop r9
 			stub1.emit({ 0x41, 0x58 });                                      // pop r8
 			stub1.emit({ 0x5A });                                            // pop rdx
+			stub1.preserveVolatiles(true, true);
 			stub1.emit({ 0xC3 });                                            // ret
 
 			// --- Stub 2 (DegradeLevel_Calc2): ecx = ComputeSmartDegrade([r10], cx, [rdx+r8*4+301h]) ---
 			CodeBuf stub2;
+			stub2.preserveVolatiles(false, false);
 			stub2.emit({ 0x52 });                                                        // push rdx
 			stub2.emit({ 0x41, 0x50 });                                                  // push r8
 			stub2.emit({ 0x41, 0x51 });                                                  // push r9
@@ -3812,10 +3726,12 @@ namespace STQC
 			stub2.emit({ 0x41, 0x59 });                                                  // pop r9
 			stub2.emit({ 0x41, 0x58 });                                                  // pop r8
 			stub2.emit({ 0x5A });                                                        // pop rdx
+			stub2.preserveVolatiles(true, false);
 			stub2.emit({ 0xC3 });                                                        // ret
 
 			// --- Stub 3 (DegradeLevel_Calc3): r9d = maxDeg; ecx = ComputeSmartDegrade((r9d<<6)|r8d, cx, maxDeg) ---
 			CodeBuf stub3;
+			stub3.preserveVolatiles(false, false);
 			stub3.emit({ 0x52 });                                                        // push rdx
 			stub3.emit({ 0x41, 0x50 });                                                  // push r8
 			stub3.emit({ 0x41, 0x52 });                                                  // push r10
@@ -3837,6 +3753,7 @@ namespace STQC
 			stub3.emit({ 0x41, 0x5A });                                                  // pop r10
 			stub3.emit({ 0x41, 0x58 });                                                  // pop r8
 			stub3.emit({ 0x5A });                                                        // pop rdx
+			stub3.preserveVolatiles(true, false);
 			stub3.emit({ 0xC3 });                                                        // ret
 
 			const auto pStub1 = EmitToTrampoline(stub1);
@@ -3857,14 +3774,23 @@ namespace STQC
 			// every smaller and protected texture behind it!
 			static constexpr std::uint8_t kNop2[] = { 0x90, 0x90 };
 
-			const bool ok1 = WriteCall5WithNops(addrCalc1, sizeof(kExpCalc1), pStub1);
-			const bool ok2 = WriteCall5WithNops(addrCalc2, sizeof(kExpCalc2), pStub2);
-			const bool ok3 = WriteCall5WithNops(addrCalc3, sizeof(kExpCalc3), pStub3);
-			const bool ok4 = REL::WriteSafe(addrCalc2ForceJmp, std::span<const std::uint8_t>{ kPatchedForceJmp });
-			const bool ok5 = REL::WriteSafe(addrCalc2EarlyBreak + 3, std::span<const std::uint8_t>{ kNop2 });
-
-			if (!ok1 || !ok2 || !ok3 || !ok4 || !ok5) {
-				REX::ERROR("STQC: Failed to write one or more DegradeLevel patches (ok={}/{}/{}/{}/{}).", ok1, ok2, ok3, ok4, ok5);
+			if (!WriteCall5WithNops(addrCalc1, sizeof(kExpCalc1), pStub1) ||
+			    !WriteCall5WithNops(addrCalc2, sizeof(kExpCalc2), pStub2) ||
+			    !WriteCall5WithNops(addrCalc3, sizeof(kExpCalc3), pStub3) ||
+			    !REL::WriteSafe(addrCalc2ForceJmp, std::span<const std::uint8_t>{ kPatchedForceJmp }) ||
+			    !REL::WriteSafe(addrCalc2EarlyBreak + 3, std::span<const std::uint8_t>{ kNop2 })) {
+				// WriteSafe can return false after copying bytes if protection restore fails.
+				const auto restore = [](std::uintptr_t site, std::span<const std::uint8_t> original) {
+					if (!VerifyBytes(site, original) && !REL::WriteSafe(site, original)) {
+						REX::ERROR("STQC: DegradeLevel rollback failed at 0x{:X}.", site);
+					}
+				};
+				restore(addrCalc2EarlyBreak, kExpCalc2EarlyBreak);
+				restore(addrCalc2ForceJmp, kExpCalc2ForceJmp);
+				restore(addrCalc3, kExpCalc3);
+				restore(addrCalc2, kExpCalc2);
+				restore(addrCalc1, kExpCalc1);
+				REX::ERROR("STQC: DegradeLevel installation failed; attempted rollback.");
 				return false;
 			}
 
@@ -3955,8 +3881,13 @@ namespace STQC
 			stub.emit({ 0x80, 0x38, 0x00 });                                            // cmp byte ptr [rax], 0
 			const auto jeNoCooldownDecayPos = stub.emitRel8Branch(0x74);                // je lblDecay
 
-			// Preserved path: increment atomic diagnostic counter and continue to vcomiss xmm1, xmm6
+			// Avoid cross-core counter traffic when diagnostics are disabled.
 			const auto lblPreserve = stub.bytes.size();
+			static_assert(sizeof(g_menuLagDebugLog) == 1);
+			stub.emit({ 0x48, 0xB8 });
+			stub.emitU64(reinterpret_cast<std::uint64_t>(&g_menuLagDebugLog));
+			stub.emit({ 0x80, 0x38, 0x00 });
+			const auto jeSkipCounter = stub.emitRel8Branch(0x74);
 			stub.emit({ 0x48, 0xB8 });                                                  // movabs rax, &g_menuDecayPreservedCount
 			stub.emitU64(reinterpret_cast<std::uint64_t>(&g_menuDecayPreservedCount));
 			stub.emit({ 0xF0, 0x48, 0xFF, 0x00 });                                      // lock inc qword ptr [rax]
@@ -3975,6 +3906,7 @@ namespace STQC
 
 			// Patch all internal short branches
 			if (!stub.patchRel8(jaeContinuePos, lblContinue) ||
+			    !stub.patchRel8(jeSkipCounter, lblContinue) ||
 			    !stub.patchRel8(jeDisabledDecayPos, lblDecay) ||
 			    !stub.patchRel8(jeNullCheckStqcPos, lblCheckStqc) ||
 			    !stub.patchRel8(jnePreservePos, lblPreserve) ||
@@ -4111,6 +4043,12 @@ namespace STQC
 				0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B
 			};
 
+			// Body checks include both allocator calls to the same engine spinlock.
+			static constexpr std::uint8_t kPrioLock[] = { 0x48, 0x8B, 0xCB, 0xE8, 0xCB, 0x12, 0x84, 0xFD };
+			static constexpr std::uint8_t kReleaseLock[] = { 0x48, 0x8B, 0xCB, 0xE8, 0x13, 0x11, 0x84, 0xFD };
+			static constexpr std::uint8_t kSpinLoop[] = { 0x8B, 0x03, 0x33, 0xFF, 0x90, 0x85, 0xC0, 0x74, 0xD9 };
+			static constexpr std::uint8_t kPoolBody[] = { 0x45, 0x33, 0xE4, 0x41, 0x8B, 0xDC, 0x48, 0x85, 0xD2, 0x74, 0x1E };
+			static constexpr std::uint8_t kFlushBody[] = { 0x4C, 0x89, 0xAD, 0xA0, 0, 0, 0, 0x41, 0xBC, 1, 0, 0, 0 };
 			const auto addrEndCtx      = a_base + kRvaEndOfFrameTrimCtx;
 			const auto addrEndCall     = a_base + kRvaEndOfFrameTrimCall;
 			const auto addrInvRG       = a_base + kRvaInvalidateRenderGraphs;
@@ -4122,6 +4060,11 @@ namespace STQC
 			const auto addrSpinAcquire = a_base + kRvaSpinlockAcquire;
 
 			if (!g_renderCorePtr ||
+			    !VerifyBytes(addrSetPrio + 0x3D, kPrioLock) ||
+			    !VerifyBytes(addrRelEmpty + 0x35, kReleaseLock) ||
+			    !VerifyBytes(addrSpinAcquire + 0x2F, kSpinLoop) ||
+			    !VerifyBytes(addrRGPurge + 0x38, kPoolBody) ||
+			    !VerifyBytes(addrFlushQ + 0x34, kFlushBody) ||
 			    !VerifyBytes(addrEndCtx, kExpEndOfFrameCtx) ||
 			    !VerifyBytes(addrInvRG, kExpInvalidateRG) ||
 			    !VerifyBytes(addrRGPurge, kExpRGPoolPurge) ||
@@ -4151,13 +4094,13 @@ namespace STQC
 			g_blockReleaseEmpty      = reinterpret_cast<BlockReleaseEmptyFn>(addrRelEmpty);
 			g_spinlockAcquire        = reinterpret_cast<SpinlockAcquireFn>(addrSpinAcquire);
 
+			g_origEndOfFrameTrim = OriginalTarget<EndOfFrameTrimFn>(addrEndCall);
 			const auto origTarget = REL::GetTrampoline().write_call<5>(addrEndCall, &Hook_EndOfFrameTrim);
 			if (!origTarget) {
 				REX::ERROR("STQC: Failed to install v3.1.2 Render-Thread EndOfFrame CALL5 hook.");
 				return false;
 			}
 
-			g_origEndOfFrameTrim = reinterpret_cast<EndOfFrameTrimFn>(origTarget);
 			REX::INFO(
 				"STQC: Installed v3.1.2 Render-Thread Deep VRAM Purge & WDDM Residency hook (EndOfFrameTrim @ 0x{:X}, RGPoolPurge @ 0x{:X}, FlushQueues @ 0x{:X}, wake={}).",
 				origTarget,
@@ -4182,66 +4125,25 @@ namespace STQC
 				return false;
 			}
 
+			g_origScreenSizeTick = OriginalTarget<ScreenSizeTickFn>(addrThunkJmp);
 			const auto origTarget = REL::GetTrampoline().write_jmp<5>(addrThunkJmp, &Hook_ScreenSizeBasedLOD_Tick);
 			if (!origTarget) {
 				REX::ERROR("STQC: Failed to install ScreenSizeBasedLOD::Tick JMP5 hook.");
 				return false;
 			}
 
-			g_origScreenSizeTick = reinterpret_cast<ScreenSizeTickFn>(origTarget);
 			REX::INFO("STQC: Installed MenuLagFix/Watchdog hook on ScreenSizeBasedLOD::Tick (orig @ 0x{:X}).", origTarget);
 			return true;
 		}
 
 		// =========================================================================
 		// Diagnostic Freeze Stack-Sampler (only active when bFreezeStackSampler=1)
-		// Captures Module+RVA call stacks of Main/Tick/Hot CPU threads + RAM/Commit
+		// Captures a single Module+RVA for Main/Tick/Hot CPU threads + RAM/Commit
 		// and PageFault deltas whenever active gameplay stalls >= 1.15s.
 		// =========================================================================
-		std::size_t UnwindContextFramesNoAlloc(
-			CONTEXT        a_ctx,
-			std::uint64_t* a_outFrames,
-			std::size_t    a_maxFrames) noexcept
+		std::uint64_t SampleInstructionPointer(DWORD a_tid) noexcept
 		{
-			std::size_t count = 0;
-			__try {
-				while (count < a_maxFrames && a_ctx.Rip != 0) {
-					a_outFrames[count++] = a_ctx.Rip;
-					DWORD64           imageBase = 0;
-					PRUNTIME_FUNCTION fn        = RtlLookupFunctionEntry(a_ctx.Rip, &imageBase, nullptr);
-					if (!fn) {
-						if (a_ctx.Rsp < 0x10000ULL || (a_ctx.Rsp & 7ULL) != 0) {
-							break;
-						}
-						const std::uint64_t retAddr = *reinterpret_cast<const std::uint64_t*>(a_ctx.Rsp);
-						a_ctx.Rip                   = retAddr;
-						a_ctx.Rsp += 8;
-					} else {
-						PVOID   handlerData = nullptr;
-						DWORD64 establisher = 0;
-						RtlVirtualUnwind(
-							UNW_FLAG_NHANDLER,
-							imageBase,
-							a_ctx.Rip,
-							fn,
-							&a_ctx,
-							&handlerData,
-							&establisher,
-							nullptr);
-					}
-				}
-			} __except (EXCEPTION_EXECUTE_HANDLER) {
-				// Stop cleanly if stack page was unreadable
-			}
-			return count;
-		}
-
-		std::size_t CaptureRemoteThreadStack(
-			DWORD          a_tid,
-			std::uint64_t* a_outFrames,
-			std::size_t    a_maxFrames) noexcept
-		{
-			if (a_tid == 0 || a_tid == GetCurrentThreadId() || !a_outFrames || a_maxFrames == 0) {
+			if (a_tid == 0 || a_tid == GetCurrentThreadId()) {
 				return 0;
 			}
 			HANDLE hThread = OpenThread(
@@ -4252,17 +4154,17 @@ namespace STQC
 				return 0;
 			}
 
-			std::size_t count = 0;
-			if (SuspendThread(hThread) != static_cast<DWORD>(-1)) {
-				CONTEXT ctx{};
-				ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
-				if (GetThreadContext(hThread, &ctx)) {
-					count = UnwindContextFramesNoAlloc(ctx, a_outFrames, a_maxFrames);
-				}
+			// A suspended thread may own loader/unwind locks. Resolve modules only after resume.
+			CONTEXT ctx{};
+			ctx.ContextFlags = CONTEXT_CONTROL;
+			BOOL captured = FALSE;
+			if (GetProcessIdOfThread(hThread) == GetCurrentProcessId() &&
+			    SuspendThread(hThread) != static_cast<DWORD>(-1)) {
+				captured = GetThreadContext(hThread, &ctx);
 				ResumeThread(hThread);
 			}
 			CloseHandle(hThread);
-			return count;
+			return captured ? ctx.Rip : 0;
 		}
 
 		[[nodiscard]] std::string FormatAddrModuleRva(std::uint64_t a_addr)
@@ -4273,17 +4175,8 @@ namespace STQC
 					reinterpret_cast<LPCSTR>(static_cast<std::uintptr_t>(a_addr)),
 					&hMod) &&
 			    hMod) {
-				char modPath[MAX_PATH]{};
-				const DWORD len = GetModuleFileNameA(hMod, modPath, MAX_PATH);
-				const char* baseName = "unknown";
-				if (len > 0 && len < MAX_PATH) {
-					baseName = modPath;
-					for (const char* p = modPath; *p; ++p) {
-						if (*p == '\\' || *p == '/') {
-							baseName = p + 1;
-						}
-					}
-				}
+				const auto path = ModulePath(reinterpret_cast<REX::W32::HMODULE>(hMod));
+				const auto baseName = path.empty() ? "unknown" : PathToUtf8(path.filename());
 				const auto rva = a_addr - reinterpret_cast<std::uintptr_t>(hMod);
 				return std::format("{}+0x{:08X}", baseName, rva);
 			}
@@ -4395,21 +4288,11 @@ namespace STQC
 				a_mem.sysCommitLimitMB,
 				a_mem.availPhysMB);
 
-			constexpr std::size_t kMaxFrames = 14;
 			for (const auto& t : a_targets) {
-				std::uint64_t frames[kMaxFrames]{};
-				const auto    n = CaptureRemoteThreadStack(t.tid, frames, kMaxFrames);
-				std::string   chain;
-				chain.reserve(384);
-				for (std::size_t i = 0; i < n; ++i) {
-					if (i > 0) {
-						chain.append(" <- ");
-					}
-					chain.append(FormatAddrModuleRva(frames[i]));
+				if (g_stopping.load(std::memory_order_acquire) || !g_freezeSamplerEnabled.load(std::memory_order_acquire)) {
+					return;
 				}
-				if (chain.empty()) {
-					chain = "<unavailable>";
-				}
+				const auto ip = SampleInstructionPointer(t.tid);
 				REX::WARN(
 					"STQC:   [{} tid={} cpu=+{:.0f}ms (u={:.0f}/k={:.0f})] {}",
 					t.role,
@@ -4417,7 +4300,7 @@ namespace STQC
 					t.userMs + t.kernelMs,
 					t.userMs,
 					t.kernelMs,
-					chain);
+					ip ? FormatAddrModuleRva(ip) : "<unavailable>");
 			}
 		}
 
@@ -4426,13 +4309,14 @@ namespace STQC
 			const DWORD   selfTid          = GetCurrentThreadId();
 			std::uint64_t lastSampledMs    = 0;
 			std::uint64_t lastSampledTick  = 0;
-			REX::INFO("STQC: [FREEZE SAMPLER] Diagnostic stack-sampler armed (threshold=1150 ms, mainTid={}).",
+			REX::INFO("STQC: [FREEZE SAMPLER] Instruction sampler armed (threshold=1150 ms, mainTid={}).",
 				g_mainThreadId.load(std::memory_order_acquire));
 
-			for (;;) {
+			while (!g_stopping.load(std::memory_order_acquire)) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
-				if (!g_freezeSamplerEnabled.load(std::memory_order_acquire) ||
+				if (g_stopping.load(std::memory_order_acquire) ||
+				    !g_freezeSamplerEnabled.load(std::memory_order_acquire) ||
 				    !g_dxgiReady.load(std::memory_order_acquire)) {
 					continue;
 				}
@@ -4462,7 +4346,9 @@ namespace STQC
 				std::this_thread::sleep_for(std::chrono::milliseconds(150));
 
 				// Confirm the freeze is still active after the 150 ms CPU measurement window
-				if (g_lastTickMs.load(std::memory_order_relaxed) != lastTick ||
+				if (g_stopping.load(std::memory_order_acquire) ||
+				    !g_freezeSamplerEnabled.load(std::memory_order_acquire) ||
+				    g_lastTickMs.load(std::memory_order_relaxed) != lastTick ||
 				    g_isLoadingMenuOpen.load(std::memory_order_acquire) ||
 				    g_isMainMenuOpen.load(std::memory_order_acquire) ||
 				    g_isMenuPaused.load(std::memory_order_acquire)) {
@@ -4533,7 +4419,9 @@ namespace STQC
 
 				// Optional Pass2 (+450 ms) if freeze is still ongoing to distinguish spinning vs waiting
 				std::this_thread::sleep_for(std::chrono::milliseconds(450));
-				if (g_lastTickMs.load(std::memory_order_relaxed) == lastTick &&
+				if (!g_stopping.load(std::memory_order_acquire) &&
+				    g_freezeSamplerEnabled.load(std::memory_order_acquire) &&
+				    g_lastTickMs.load(std::memory_order_relaxed) == lastTick &&
 				    !g_isLoadingMenuOpen.load(std::memory_order_acquire) &&
 				    !g_isMainMenuOpen.load(std::memory_order_acquire) &&
 				    !g_isMenuPaused.load(std::memory_order_acquire)) {
@@ -4586,11 +4474,10 @@ namespace STQC
 
 	void EngineHooks::InitWatchdog()
 	{
-		// Start async Data\*.ba2 signage/kiosk index scan here at kPostDataLoad (outside
-		// SFSE_PLUGIN_LOAD) to avoid spawning detached OS threads during Wine/Proton DLL init.
+		// Start background work at kPostDataLoad, outside Wine/Proton DLL init.
 		if (g_smartCapHooksInstalled.load(std::memory_order_acquire) &&
 		    g_degradeHooksInstalled.load(std::memory_order_acquire)) {
-			StartBA2SignageScanAsync();
+			StartWorker(g_ba2Work, ScanSignage);
 		}
 		EnsureDxgiAdapter();
 		(void)RefreshDlssRuntimeInfoImpl(true);
@@ -4649,14 +4536,36 @@ namespace STQC
 		if (!a_allowWarmOffscreenCache) {
 			g_offscreenMaxDeg.store(kOffscreenWarmOff, std::memory_order_relaxed);
 		}
-		// User/profile explicitly applied bIgnoreGPUBudget — do not let Watchdog revert it later.
+	}
+
+	std::uint32_t EngineHooks::ApplyStreamingBudget(const EngineTextureProfile& a_profile) noexcept
+	{
+		std::scoped_lock lock{ g_purgeMutex };
+		RestoreFgDamperIfActive();
 		g_watchdogSuspendedIgnoreBudget.store(false, std::memory_order_release);
+		std::uint32_t ok = WriteEngineSettingHook("uiMaximumIncreasePerIterationScreenSize:Textures"sv, a_profile.maxIncreasePerIterMB);
+		if (g_purgeStage != PurgeStage::Idle) {
+			// Leave the temporary evacuation values in place. The latest preset wins at restore.
+			g_purgeOrigMinDecrease = a_profile.minDecreasePerIterMB;
+			g_purgeOrigMinFreeBudget = a_profile.minimumFreeBudgetMB;
+			g_purgeOrigIgnoreBudget = a_profile.ignoreGPUBudget;
+			g_purgeModifiedMinFree = true;
+			g_purgeModifiedIgnoreBudget = true;
+			return ok + 3;
+		}
+		ok += WriteEngineSettingHook("uiMinimumDecreasePerIterationScreenSize:Textures"sv, a_profile.minDecreasePerIterMB);
+		ok += WriteEngineSettingHook("uiMinimumFreeBudget:Textures"sv, a_profile.minimumFreeBudgetMB);
+		ok += WriteEngineSettingHook("bIgnoreGPUBudget:Textures"sv, a_profile.ignoreGPUBudget);
+		return ok;
 	}
 
 	void EngineHooks::SetMenuLagFixConfig(bool a_enabled, std::uint32_t a_cooldownMs, bool a_debugLog) noexcept
 	{
-		g_menuLagFixEnabled.store(a_enabled, std::memory_order_release);
-		g_surgicalDecayEnabled = (a_enabled && !g_menuDecayYielding.load(std::memory_order_acquire)) ? 1 : 0;
+		{
+			std::scoped_lock lock{ g_purgeMutex };
+			g_menuLagFixEnabled.store(a_enabled, std::memory_order_release);
+			RefreshDecayGateLocked();
+		}
 		g_menuCooldownMs.store(std::min<std::uint32_t>(a_cooldownMs, 5000), std::memory_order_release);
 		g_menuLagDebugLog.store(a_debugLog, std::memory_order_release);
 		if (!a_enabled) {
@@ -4666,6 +4575,7 @@ namespace STQC
 
 	void EngineHooks::SetVramWatchdogConfig(bool a_enabled, std::uint32_t a_holdMs, bool a_debugLog) noexcept
 	{
+		std::scoped_lock lock{ g_purgeMutex };
 		g_vramWatchdogEnabled.store(a_enabled, std::memory_order_release);
 		g_vramWatchdogHoldMs.store(std::clamp<std::uint32_t>(a_holdMs, 1000, 15000), std::memory_order_release);
 		g_vramWatchdogDebugLog.store(a_debugLog, std::memory_order_release);
@@ -4675,10 +4585,11 @@ namespace STQC
 		}
 	}
 
-	void EngineHooks::SetKeepUpscalerInMenusMode(std::int32_t a_mode, bool a_currentlyEnforced) noexcept
+	bool EngineHooks::SetKeepUpscalerInMenusMode(std::int32_t a_mode) noexcept
 	{
+		std::scoped_lock lock{ g_vramMutex };
 		g_keepUpscalerMode.store(std::clamp<std::int32_t>(a_mode, 0, 2), std::memory_order_release);
-		g_stqcForcedKeepUpscaler.store(a_currentlyEnforced, std::memory_order_release);
+		return UpdateMenuUpscalerLocked(a_mode == 1 || (a_mode == 2 && GetCachedDlssRuntimeInfo().NeedsOverrideProtection()));
 	}
 
 	void EngineHooks::SetPurgeConfig(std::int32_t a_vkCode, bool a_autoOnLockup, std::int32_t a_dlssStrategy) noexcept
@@ -4686,18 +4597,36 @@ namespace STQC
 		g_purgeHotkeyVK.store(std::clamp<std::int32_t>(a_vkCode, 0, 255), std::memory_order_relaxed);
 		g_autoPurgeOnLockup.store(a_autoOnLockup, std::memory_order_relaxed);
 		g_purgeDlssStrategy.store(std::clamp<std::int32_t>(a_dlssStrategy, 0, 2), std::memory_order_relaxed);
-		// Clear any in-flight damper state without overwriting newly applied preset speeds.
-		CancelFgDamperWithoutRestore();
 	}
 
 	void EngineHooks::SetFreezeStackSamplerEnabled(bool a_enabled) noexcept
 	{
 		g_freezeSamplerEnabled.store(a_enabled, std::memory_order_release);
-		if (a_enabled && !g_freezeSamplerStarted.exchange(true, std::memory_order_acq_rel)) {
-			try {
-				std::thread(FreezeSamplerThreadProc).detach();
-			} catch (...) {
-				g_freezeSamplerStarted.store(false, std::memory_order_release);
+		if (a_enabled) {
+			StartWorker(g_samplerWork, [](PTP_CALLBACK_INSTANCE instance, void*, PTP_WORK) noexcept {
+				CallbackMayRunLong(instance);
+				try {
+					FreezeSamplerThreadProc();
+				} catch (const std::exception& e) {
+					REX::WARN("STQC: Freeze sampler stopped: {}", e.what());
+				}
+			});
+		}
+	}
+
+	void EngineHooks::StopBackgroundWork() noexcept
+	{
+		PTP_WORK workers[2]{};
+		{
+			std::scoped_lock lock{ g_workerMutex };
+			g_stopping.store(true, std::memory_order_release);
+			workers[0] = std::exchange(g_samplerWork, nullptr);
+			workers[1] = std::exchange(g_ba2Work, nullptr);
+		}
+		for (auto* work : workers) {
+			if (work) {
+				WaitForThreadpoolWorkCallbacks(work, TRUE);
+				CloseThreadpoolWork(work);
 			}
 		}
 	}
@@ -4746,8 +4675,7 @@ namespace STQC
 			(tier == 1) ? "1K" : "2K";
 		const auto        vram      = QueryDxgiVram();
 		const auto        eng       = ReadEngineBudgetSnapshot();
-		GpuPoolTelemetry  pools{};
-		ReadGpuPoolTelemetrySEH(pools);
+		const auto        pools     = GetPoolSnapshot();
 		const auto        dlss      = GetCachedDlssRuntimeInfo();
 		const std::int32_t warmDeg  = g_offscreenMaxDeg.load(std::memory_order_relaxed);
 		const char*       warmLabel =

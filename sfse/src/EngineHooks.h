@@ -20,6 +20,7 @@
 
 namespace STQC
 {
+	struct EngineTextureProfile;
 	struct DlssRuntimeInfo
 	{
 		std::uint32_t upscalingTech{ 0 };      // 1=Off, 2=CAS, 4=DLSS, 8=FSR2, 16=FSR3, 32=XeSS
@@ -28,7 +29,7 @@ namespace STQC
 		bool          dlssFrameGenActive{ false };
 		bool          fsr3FrameGenActive{ false };
 		bool          anyFrameGenActive{ false };     // true for DLSS-G (1) OR FSR3-FG (2)
-		bool          optiScalerDetected{ false };    // OptiScaler.dll or OptiScaler.ini in game root
+		bool          optiScalerDetected{ false };    // Loaded OptiScaler.dll or confirmed renamed module
 		bool          dlssModuleLoaded{ false };
 		bool          driverOverrideActive{ false };  // Loaded from ProgramData\NVIDIA\NGX\...
 		bool          isDlss4Transformer{ false };    // nvngx_dlss major >= 310 (DLSS 4 / 4.5+)
@@ -94,6 +95,7 @@ namespace STQC
 
 		// Initializes DXGI IDXGIAdapter3 VRAM monitoring & passive DLSS detector (call in kPostDataLoad).
 		static void InitWatchdog();
+		static void StopBackgroundWork() noexcept;
 
 		// Passively inspects loaded DLSS/Streamline modules (nvngx_dlss.dll / ProgramData\NVIDIA\NGX)
 		// and engine upscaler settings. Safe to call at kPostDataLoad, Apply(), and gameplay.
@@ -131,8 +133,9 @@ namespace STQC
 		// Configures the automatic DXGI VRAM Watchdog (Anti-1-FPS WDDM paging relief).
 		static void SetVramWatchdogConfig(bool a_enabled, std::uint32_t a_holdMs, bool a_debugLog) noexcept;
 
-		// Configures bTempMenusCanDisableUpscalers mode (0=Off, 1=AlwaysOn, 2=Auto for DLSS Override).
-		static void SetKeepUpscalerInMenusMode(std::int32_t a_mode, bool a_currentlyEnforced) noexcept;
+		// Returns the number of streaming settings written or queued for restoration after purge.
+		static std::uint32_t ApplyStreamingBudget(const EngineTextureProfile& a_profile) noexcept;
+		static bool SetKeepUpscalerInMenusMode(std::int32_t a_mode) noexcept;
 
 		// Configures Emergency GPU/VRAM/RenderGraph/Upscaler Purge (manual VK hotkey, auto-lockup, DLSS strategy).
 		static void SetPurgeConfig(std::int32_t a_vkCode, bool a_autoOnLockup, std::int32_t a_dlssStrategy = 1) noexcept;

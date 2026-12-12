@@ -39,8 +39,7 @@ namespace STQC
 
 		// v3.0.1NV Emergency GPU/VRAM/RenderGraph/Upscaler Purge (Hotkey + Auto-Lockup):
 		// Default hotkey 121 (0x79 = F10); set to 0 to disable manual hotkey.
-		// bAutoPurgeOnLockup = 1 automatically triggers Purge if 4 consecutive slow frames (>=420 ms)
-		// occur during active gameplay (outside loading & pause menus, strict 20s cooldown).
+		// Gameplay frames >=280 ms increase a leaky-bucket score (trigger at 4; 20s cooldown).
 		// iPurgeDlssStrategy:
 		//   0 = Legacy (toggle uiUpscalingTechnique without touching Frame Generation)
 		//   1 = Ordered 4-Stage Reset [Default] (FG=0 -> Texture Flush -> DLSS->CAS -> CAS->DLSS ->
@@ -51,8 +50,8 @@ namespace STQC
 		std::int32_t purgeDlssStrategy{ 1 };
 
 		// Optional diagnostic Freeze Stack-Sampler (default OFF):
-		// When enabled, captures call stacks (Module+RVA) of Main/Streamer/Hot threads + RAM/Commit
-		// whenever active gameplay freezes for >= 1.15s so the exact stalling function is logged.
+		// Briefly suspends sampled threads to read the instruction pointer (no stack unwind).
+		// Diagnostic only: thread suspension can itself interfere with synchronization.
 		bool freezeStackSampler{ false };
 
 		// v2.0 Experimental Smart Per-Texture Pixel Cap:
@@ -69,16 +68,14 @@ namespace STQC
 		// v3.0.0NV Keep Upscaler Active in Menus (0=Off/Vanilla, 1=Always On, 2=Auto [Default]):
 		//   0 = Vanilla bTempMenusCanDisableUpscalers=1 (crisp 100% native 3D menu previews)
 		//   1 = Always keep upscaler active in menus (bTempMenusCanDisableUpscalers=0)
-		//   2 = Auto [Default]: automatically sets bTempMenusCanDisableUpscalers=0 when NVIDIA
-		//       DLSS Override or DLSS 4+ on legacy Streamline 2.2 is detected to prevent
-		//       post-menu DLSS context churn & VRAM spikes; preserves vanilla otherwise.
+		//   2 = Auto [Default]: protect all temporal upscalers and active Frame Generation.
 		std::int32_t keepUpscalerInMenus{ 2 };
 
 		// Defaults calibrated for smooth 6-8 GB VRAM gameplay (including New Atlantis):
 		// 0=Vanilla, 1=VeryLow(512), 2=Low(1K/6-8GB default), 3=Medium(2K/8GB), 4=High(4KSafe), 5=Ultra(4K+Mid)
 		std::int32_t textureQuality{ 2 };
 
-		// 0=Auto (Low 1K / Medium 2K -> +128/-512 MB/iter), 1=34 MB, 2=128/512 MB, 3=256/512 MB, 4=512 MB
+		// 0=Auto (Low +64/-512, Medium +48/-512 MB/iter), 1=34 MB, 2=128/512 MB, 3=256/512 MB, 4=512 MB
 		std::int32_t streamingSpeed{ 0 };
 
 		// 0=Auto, 1=Conservative(4-6GB), 2=Safe(8GB), 3=Aggressive(10-12GB), 4=HighVRAM(16GB+ Safe), 5=IgnoreLimit(24GB+/Unsafe)
@@ -108,6 +105,7 @@ namespace STQC
 		Config() = default;
 		[[nodiscard]] static std::filesystem::path GetIniPath();
 
+		mutable std::mutex _ioMutex;
 		mutable std::mutex _mutex;
 		Settings           _settings{};
 	};

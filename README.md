@@ -14,6 +14,7 @@
 - [Compatibility](#compatibility)
 - [Requirements](#requirements)
 - [Installation](#installation)
+- [Building from source](#building-from-source)
 - [Feedback & Testing Across GPUs](#feedback--testing-across-gpus)
 - [Credits](#credits)
 - [License & Source Code](#license--source-code)
@@ -34,16 +35,18 @@ Starfield does not include a real **Texture Quality** setting in its Display men
 ## Key Features
 
 - **Live Bidirectional Texture Quality Control:** Scale textures down to save VRAM (`512px`, `1K`, `2K`) or push them up (`4K Safe`, `Ultra 4K+`) live in-game — changes apply immediately and auto-save to `STQC.ini` so they take effect from boot.
-- **100% Uniform Distance Curve Across All Presets:** Uses native inline hooks on `DegradeLevel_Calc1/2/3` so every preset shares the exact same vanilla distance & screen-size curve (`12.5 / 25 / 50 / 100 m`), shifting only the final mip level cleanly. No inverted LOD distances or broken kiosks/flags/billboards.
-- **Built-in Menu Lag Fix:** Hooks `ScreenSizeBasedLOD::Tick` to pause background texture streaming while Pause, Inventory, Data, Container, Barter, StarMap, and other heavy fullscreen menus are open (with a configurable `300 ms` post-close cooldown). Automatically bypasses the pause if VRAM usage is `≥ 90%` of budget so textures can still evict immediately under pressure.
+- **Texture resolution control:** Native `DegradeLevel_Calc1/2/3` hooks adjust mip selection while retaining the vanilla LOD distances (`12.5 / 25 / 50 / 100 m`). Ultra and the high-VRAM policy can extend the screen-size curve.
+- **Built-in Menu Lag Fix:** Protects world textures from decay during menus while allowing 3D previews to stream. With the watchdog active it yields at 85% VRAM for heavy 3D previews and 93% for other menus, or earlier during emergency relief. If the decay hook is unavailable, the fallback pauses the streamer for the pause menu.
 - **Automatic DXGI VRAM Watchdog (Anti-1-FPS):** Polls `IDXGIAdapter3::QueryVideoMemoryInfo` every `250 ms` to monitor real VRAM usage against your GPU's Windows DXGI budget. If VRAM hits the budget cliff, STQC temporarily steps down texture mip levels to prevent WDDM System-RAM paging (1 FPS lock) and automatically restores your preset once VRAM recovers.
-- **Zero Vanilla Edits:** `STQC.esm` is a Light Master (ESL-flagged) plugin with zero vanilla record overrides. Localized in English, Brazilian Portuguese, and all 9 Starfield locales.
+- **Zero Vanilla Edits:** `stqc-v-3-1-2.esm` is a Light Master (ESL-flagged) plugin with zero vanilla record overrides. Localized in English, Brazilian Portuguese, Russian and the other supported locales.
 
 ---
 
 ## Gameplay Options Explained
 
 Open **Settings → Gameplay Options** and scroll to **STQC - Texture Quality Control**:
+
+`STQC.ini` sets the active preset at startup. Loading a save does not import its menu values. Starfield may still display those saved selections until you change them. Only options you change are applied, and `bAutoSaveFromMenu=0` keeps those changes in memory for this session. Update the DLL and the BA2 together.
 
 ### 1. STQC: Texture Quality
 
@@ -54,7 +57,7 @@ Open **Settings → Gameplay Options** and scroll to **STQC - Texture Quality Co
 | **LOW** *(DEFAULT)* | 1K / 6–8 GB | `+2` | Recommended safe default for 6–8 GB VRAM GPUs. Leaves generous VRAM headroom to prevent stuttering and 1 FPS menu spikes even in New Atlantis. |
 | **MEDIUM** | 2K / 8 GB | `+1` | Balanced 2K tier for 8 GB GPUs. Sharper than 1K. |
 | **HIGH** | 4K Safe / 10–12 GB | `0` | Full close-up resolution while still respecting GPU VRAM limits. Recommended for 10–12 GB+ GPUs. |
-| **ULTRA** | 4K+ Mid-Range / 16 GB+ | `-1` | Sharper mid-range and disables GPU budget throttling (`bIgnoreGPUBudget = 1`). Requires 16 GB+ VRAM. |
+| **ULTRA** | 4K+ Mid-Range / 16 GB+ | `-1` | Sharper mid-range with GPU budget checks enabled by default. Recommended for 16 GB+ VRAM. |
 
 > [!WARNING]
 > **MEDIUM (2K / 8 GB VRAM)** may cause VRAM pressure or stuttering in large cities like New Atlantis — especially with Frame Generation or High/Ultra Shadows enabled.
@@ -65,7 +68,7 @@ Controls how many megabytes of textures the streamer can load (`+`) or evict (`-
 
 | Option | Rate | Description |
 | :--- | :--- | :--- |
-| **AUTO** *(DEFAULT)* | Preset-dependent | Follows your active preset (`+128 / -512 MB` on Low 1K & Medium 2K). |
+| **AUTO** *(DEFAULT)* | Preset-dependent | Follows your active preset (`+64 / -512 MB` on Low 1K, `+48 / -512 MB` on Medium 2K). |
 | **VANILLA** | `34 MB/iter` | Original conservative rate. |
 | **FAST** | `+128 / -512 MB/iter` | Nearly 4× faster texture loading with rapid `-512 MB` VRAM eviction to clear spikes in under a second. |
 | **VERY FAST** | `+256 / -512 MB/iter` | Great for fast NVMe SSDs and 10–12 GB+ GPUs. |
@@ -119,9 +122,10 @@ bDebugLog = 1
 
 ## Compatibility
 
+- **OptiScaler:** STQC checks loaded modules for `OptiScaler.dll` or an OptiScaler version resource under `dxgi.dll`, `winmm.dll`, `d3d12.dll`, `dbghelp.dll`, `version.dll`, `wininet.dll`, `winhttp.dll` or `nvngx.dll`. Look for `optiscaler=true (dxgi.dll)` or the corresponding filename in `STQC.log`. An INI alone does not count.
 - **Texture Packs / Retextures (1K / 2K / 4K):** 100% compatible. STQC controls the engine's mip-streaming tiering on top of any installed texture replacers.
 - **INI Tweaks / Performance Mods:** Compatible, but STQC will take priority over the specific texture streamer INI settings it manages (`bLimitStreamer`, `uiDefaultDegradeLevel`, `fTextureDegradeScreenSize0..3`, `fLODDegradeDistance0..3`, `uiMinimumFreeBudget`, `uiUnderBudgetThresholdV2`, `fMipBiasOffset`, etc.).
-- **Starfield Version Safety:** Native hooks are verified for Starfield `1.16.244` with strict runtime byte-signature checks. If a future game update changes those bytes, STQC will safely skip native hooks (never crashing) and fall back to INI mode.
+- **Starfield version:** Native hooks target Starfield `1.16.244`. Signature mismatches disable the affected features. A new runtime still requires validation of the engine layouts and thread behavior.
 
 ---
 
@@ -144,19 +148,34 @@ The archive uses the standard `Data\` root layout and works out of the box with 
 - **Manual:** Extract the contents into your root `Starfield\` folder so the files land inside `Starfield\Data\`:
   ```text
   Starfield\Data\
-  ├── STQC.esm
-  ├── STQC - Main.ba2
+  ├── stqc-v-3-1-2.esm
+  ├── stqc-v-3-1-2 - Main.ba2
   └── SFSE\
       └── Plugins\
           ├── STQC.dll
           └── STQC.ini
   ```
-  Enable `STQC.esm` in your load order / Creations menu.
+  Enable `stqc-v-3-1-2.esm` in your load order / Creations menu.
 
 > [!IMPORTANT]
 > Always launch Starfield via `sfse_loader.exe`.
 
 ---
+
+## Building from source
+
+Use Windows PowerShell 5.1 or PowerShell 7, Git, CMake 3.26+, and Visual Studio with the x64 C++ desktop workload and Windows SDK. `.\build-sfse.ps1` builds just the DLL. CMake fetches pinned dependencies; for an offline build set `STQC_EXTERN_DIR` before the first configuration to a directory containing `spdlog` and `CommonLibSF` (including `lib/commonlib-shared`). Use `-Clean` when switching dependency roots.
+
+Use `.\build-sfse.ps1 -CheckConfig` on NTFS to exercise INI parsing, concurrent saves and hardlink preservation without launching the game.
+
+For the full package install the Starfield Creation Kit tools, extract the base Papyrus sources and `Starfield_Papyrus_Flags.flg` together, and install Spriggit CLI with support for `Spriggit.Yaml.Starfield` 0.41.0. Put the .NET SDK on `PATH` (`dotnet --list-sdks` must list an SDK). Example:
+
+```powershell
+.\build-all.ps1 -StarfieldDir 'D:\Games\Starfield' `
+    -PapyrusBase 'D:\Tools\papyrus-base' -SpriggitCli 'D:\Tools\Spriggit.CLI.exe'
+```
+
+Alternatively set `STARFIELD_DIR`, `STQC_PAPYRUS_BASE`, `STQC_SPRIGGIT_CLI`. Output goes to `build\`; only `-DeployToData` installs it. `-SkipCpp` rebuilds only the ESM and BA2. The published plugin filename is a save identifier, independent of the DLL version. Keep it stable for upgrades. `-PluginName` is for separate builds and writes YAML under `build\`.
 
 ## Feedback & Testing Across GPUs
 

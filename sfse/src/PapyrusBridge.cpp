@@ -26,18 +26,10 @@ namespace STQC::PapyrusBridge
 	{
 		constexpr std::string_view kScriptClass = "STQC_Native"sv;
 
-		struct SyncState
-		{
-			bool         hasApplied{ false };
-			std::int32_t textureQuality{ -1 };
-			std::int32_t streamingSpeed{ -1 };
-			std::int32_t vramPolicy{ -1 };
-			std::int32_t mipBias{ -1 };
-		};
-
 		RE::BSScript::IVirtualMachine* g_boundVM{ nullptr };
 		std::mutex                     g_bindMutex;
-		SyncState                      g_lastSync{};
+		bool                           g_hasApplied{ false };
+		bool                           g_savePending{ false };
 		std::mutex                     g_syncMutex;
 
 		bool IsDllLoaded(std::monostate)
@@ -52,46 +44,26 @@ namespace STQC::PapyrusBridge
 			std::int32_t a_vramPolicy,
 			std::int32_t a_mipBias)
 		{
-			{
-				std::scoped_lock lock{ g_syncMutex };
-				if (g_lastSync.hasApplied &&
-					g_lastSync.textureQuality == a_textureQuality &&
-					g_lastSync.streamingSpeed == a_streamingSpeed &&
-					g_lastSync.vramPolicy == a_vramPolicy &&
-					g_lastSync.mipBias == a_mipBias) {
-					if (Config::GetSingleton().GetSnapshot().debugLog) {
-						REX::DEBUG("STQC: Skipping duplicate GameplayOptionsSync ({}/{}/{}/{}).",
-							a_textureQuality, a_streamingSpeed, a_vramPolicy, a_mipBias);
-					}
-					return;
-				}
-			}
-
+			// Serialize the whole merge/apply/save transaction across Papyrus VM threads.
+			std::scoped_lock lock{ g_syncMutex };
 			auto&      cfg     = Config::GetSingleton();
+			const auto previous = cfg.GetSnapshot();
+			if (!previous.enabled) {
+				return;
+			}
 			const bool changed = cfg.UpdateFromGameplayOptions(
-				a_textureQuality,
-				a_streamingSpeed,
-				a_vramPolicy,
-				a_mipBias);
+				a_textureQuality == -1 ? previous.textureQuality : a_textureQuality,
+				a_streamingSpeed == -1 ? previous.streamingSpeed : a_streamingSpeed,
+				a_vramPolicy == -1 ? previous.vramPolicy : a_vramPolicy,
+				a_mipBias == -1 ? previous.mipBias : a_mipBias);
 
 			const auto snap = cfg.GetSnapshot();
-			TextureController::GetSingleton().Apply(
-				snap,
-				changed ? "GameplayOptionsChanged"sv : "GameplayOptionsSync"sv);
-
-			{
-				std::scoped_lock lock{ g_syncMutex };
-				g_lastSync = SyncState{
-					.hasApplied     = true,
-					.textureQuality = a_textureQuality,
-					.streamingSpeed = a_streamingSpeed,
-					.vramPolicy     = a_vramPolicy,
-					.mipBias        = a_mipBias
-				};
+			// Config compares clamped values. Retry partial applies and failed saves independently.
+			if (changed || !g_hasApplied) {
+				g_hasApplied = TextureController::GetSingleton().Apply(snap, "GameplayOptionsChanged"sv);
 			}
-
-			if (changed && snap.autoSaveFromMenu) {
-				cfg.Save();
+			if ((changed || g_savePending) && snap.autoSaveFromMenu) {
+				g_savePending = !cfg.Save();
 			}
 		}
 
@@ -128,6 +100,6 @@ namespace STQC::PapyrusBridge
 	void ResetSyncCache() noexcept
 	{
 		std::scoped_lock lock{ g_syncMutex };
-		g_lastSync.hasApplied = false;
+		g_hasApplied = false;
 	}
 }

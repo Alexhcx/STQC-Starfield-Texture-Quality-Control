@@ -6,22 +6,43 @@ set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "Embedded")
 # Linux/Proton (Wine builtin msvcp140) and Windows PCs without VC++ 2026 Redistributable.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(STQC VERSION 3.1.2 LANGUAGES CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/Version.h")
+file(STRINGS "src/Version.h" version_line REGEX "DISPLAY *=")
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" STQC_VERSION "${version_line}")
+project(STQC VERSION ${STQC_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Locate shared extern libraries (prefer local extern/, fallback to sibling SWMM/sfse/extern/)
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/CommonLibSF/include")
+# Local/offline source override, otherwise fetch the exact revisions used for this runtime.
+set(STQC_EXTERN_DIR "$ENV{STQC_EXTERN_DIR}" CACHE PATH "Directory containing CommonLibSF and spdlog")
+if(NOT STQC_EXTERN_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/CommonLibSF/include")
     set(STQC_EXTERN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/extern")
-elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../SWMM/sfse/extern/CommonLibSF/include")
-    get_filename_component(STQC_EXTERN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../SWMM/sfse/extern" ABSOLUTE)
-else()
-    message(FATAL_ERROR "CommonLibSF / spdlog not found in extern/ or ../../SWMM/sfse/extern/")
 endif()
-
-message(STATUS "STQC using extern directory: ${STQC_EXTERN_DIR}")
+if(STQC_EXTERN_DIR)
+    set(COMMONLIBSF_DIR "${STQC_EXTERN_DIR}/CommonLibSF")
+    set(SPDLOG_DIR "${STQC_EXTERN_DIR}/spdlog")
+else()
+    include(FetchContent)
+    # Populate only: the static targets below set STQC's CRT, PCH and link options.
+    FetchContent_Declare(stqc_commonlib
+        GIT_REPOSITORY https://github.com/libxse/commonlibsf.git
+        GIT_TAG 883bfa94b54f8be5b5d80e1884482ec789a45230
+        GIT_SUBMODULES lib/commonlib-shared
+        SOURCE_SUBDIR populate-only)
+    FetchContent_Declare(stqc_spdlog
+        GIT_REPOSITORY https://github.com/gabime/spdlog.git
+        GIT_TAG 6fa36017cfd5731d617e1a934f0e5ea9c4445b13
+        SOURCE_SUBDIR populate-only)
+    FetchContent_MakeAvailable(stqc_commonlib stqc_spdlog)
+    set(COMMONLIBSF_DIR "${stqc_commonlib_SOURCE_DIR}")
+    set(SPDLOG_DIR "${stqc_spdlog_SOURCE_DIR}")
+endif()
+set(COMMONLIB_SHARED_DIR "${COMMONLIBSF_DIR}/lib/commonlib-shared")
+if(NOT EXISTS "${COMMONLIB_SHARED_DIR}/src/REX/PCH.h" OR NOT EXISTS "${SPDLOG_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "Check STQC_EXTERN_DIR and initialize the CommonLibSF submodule lib/commonlib-shared.")
+endif()
 
 # ---------------------------------------------------------------------------
 # 1. spdlog (vendored static build with std::format + wchar support)
@@ -34,12 +55,11 @@ set(SPDLOG_WCHAR_SUPPORT ON CACHE BOOL "" FORCE)
 set(SPDLOG_WCHAR_FILENAMES OFF CACHE BOOL "" FORCE)
 set(SPDLOG_INSTALL OFF CACHE BOOL "" FORCE)
 
-add_subdirectory("${STQC_EXTERN_DIR}/spdlog" "${CMAKE_CURRENT_BINARY_DIR}/extern_spdlog" EXCLUDE_FROM_ALL)
+add_subdirectory("${SPDLOG_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/extern_spdlog" EXCLUDE_FROM_ALL)
 
 # ---------------------------------------------------------------------------
 # 2. commonlib-shared
 # ---------------------------------------------------------------------------
-set(COMMONLIB_SHARED_DIR "${STQC_EXTERN_DIR}/CommonLibSF/lib/commonlib-shared")
 file(GLOB_RECURSE COMMONLIB_SHARED_SOURCES CONFIGURE_DEPENDS
     "${COMMONLIB_SHARED_DIR}/src/*.cpp"
 )
@@ -96,7 +116,6 @@ target_compile_options(commonlib-shared PUBLIC
 # ---------------------------------------------------------------------------
 # 3. CommonLibSF (static library)
 # ---------------------------------------------------------------------------
-set(COMMONLIBSF_DIR "${STQC_EXTERN_DIR}/CommonLibSF")
 file(GLOB_RECURSE COMMONLIBSF_SOURCES CONFIGURE_DEPENDS
     "${COMMONLIBSF_DIR}/src/*.cpp"
 )
@@ -152,9 +171,20 @@ set_target_properties(STQC PROPERTIES
 
 # Stage STQC.dll and default STQC.ini into mods/STQC/build/SFSE/Plugins
 set(STQC_STAGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../build/SFSE/Plugins")
-add_custom_command(TARGET STQC POST_BUILD
+add_custom_target(stage_stqc ALL
+    DEPENDS STQC
     COMMAND ${CMAKE_COMMAND} -E make_directory "${STQC_STAGE_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:STQC>" "${STQC_STAGE_DIR}/STQC.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/STQC.ini" "${STQC_STAGE_DIR}/STQC.ini"
     COMMENT "Staging STQC.dll and STQC.ini to ${STQC_STAGE_DIR}"
 )
+
+# Opt-in: runs against a disposable INI beside the test executable, without Starfield.
+add_executable(stqc_config_test EXCLUDE_FROM_ALL tests/ConfigRoundTrip.cpp src/Config.cpp)
+target_include_directories(stqc_config_test PRIVATE src)
+target_precompile_headers(stqc_config_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/PCH.h")
+target_link_libraries(stqc_config_test PRIVATE commonlibsf)
+add_custom_target(check_config
+    COMMAND $<TARGET_FILE:stqc_config_test>
+    DEPENDS stqc_config_test
+    VERBATIM)

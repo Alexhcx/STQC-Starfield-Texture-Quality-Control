@@ -18,26 +18,12 @@
 
 #include "TextureController.h"
 #include "EngineHooks.h"
+#include "EngineSettings.h"
 
 namespace STQC
 {
 	namespace
 	{
-		[[nodiscard]] RE::Setting* FindEngineSetting(std::string_view a_key)
-		{
-			if (auto* ini = RE::INISettingCollection::GetSingleton()) {
-				if (auto* s = ini->GetSetting(a_key)) {
-					return s;
-				}
-			}
-			if (auto* pref = RE::INIPrefSettingCollection::GetSingleton()) {
-				if (auto* s = pref->GetSetting(a_key)) {
-					return s;
-				}
-			}
-			return nullptr;
-		}
-
 		template <class T>
 		bool WriteSetting(std::string_view a_key, T a_value, bool a_debugLog)
 		{
@@ -229,7 +215,7 @@ namespace STQC
 			p.ignoreGPUBudget        = false;
 			p.minimumFreeBudgetMB    = 1024;
 			p.underBudgetThresholdMB = 1536;
-			if (a_settings.textureQuality == 5 && hooksActive) {
+			if (a_settings.textureQuality == 5) {
 				p.degradeScreenSize = { 0.10f, 0.05f, 0.025f, 0.0125f };
 			}
 			break;
@@ -237,7 +223,7 @@ namespace STQC
 			p.ignoreGPUBudget        = false;
 			p.minimumFreeBudgetMB    = 768;
 			p.underBudgetThresholdMB = 1280;
-			if (a_settings.textureQuality == 5 && hooksActive) {
+			if (a_settings.textureQuality == 5) {
 				p.degradeScreenSize = { 0.10f, 0.05f, 0.025f, 0.0125f };
 			}
 			break;
@@ -245,7 +231,7 @@ namespace STQC
 			p.ignoreGPUBudget        = false;
 			p.minimumFreeBudgetMB    = 384;
 			p.underBudgetThresholdMB = 768;
-			if (a_settings.textureQuality == 5 && hooksActive) {
+			if (a_settings.textureQuality == 5) {
 				p.degradeScreenSize = { 0.10f, 0.05f, 0.025f, 0.0125f };
 			}
 			break;
@@ -293,18 +279,18 @@ namespace STQC
 
 	bool TextureController::Apply(const Settings& a_settings, std::string_view a_reason)
 	{
+		std::scoped_lock lock{ _mutex };
 		if (!a_settings.enabled) {
 			EngineHooks::SetDegradeMode(-1, 0, false, false);
 			EngineHooks::SetMenuLagFixConfig(false, 0, a_settings.debugLog);
 			EngineHooks::SetVramWatchdogConfig(false, 3000, a_settings.debugLog);
-			EngineHooks::SetKeepUpscalerInMenusMode(0, false);
+			EngineHooks::SetKeepUpscalerInMenusMode(0);
+			EngineHooks::SetFreezeStackSamplerEnabled(false);
 			EngineHooks::SetPurgeConfig(0, false, 1);
 			REX::INFO("STQC: Plugin disabled via STQC.ini (bEnabled = 0); skipping apply ({}).", a_reason);
 			_ready.store(true, std::memory_order_release);
 			return true;
 		}
-
-		std::scoped_lock lock{ _mutex };
 
 		if (!RE::INISettingCollection::GetSingleton()) {
 			REX::ERROR("STQC: INISettingCollection singleton is null during '{}'.", a_reason);
@@ -332,11 +318,7 @@ namespace STQC
 		ok += WriteSetting<float>("fLODDegradeDistance2:LOD"sv, p.lodDegradeDistance[2], dbg) ? 1 : 0;
 		ok += WriteSetting<float>("fLODDegradeDistance3:LOD"sv, p.lodDegradeDistance[3], dbg) ? 1 : 0;
 
-		ok += WriteSetting<std::uint32_t>("uiMaximumIncreasePerIterationScreenSize:Textures"sv, p.maxIncreasePerIterMB, dbg) ? 1 : 0;
-		ok += WriteSetting<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, p.minDecreasePerIterMB, dbg) ? 1 : 0;
-
-		ok += WriteSetting<bool>("bIgnoreGPUBudget:Textures"sv, p.ignoreGPUBudget, dbg) ? 1 : 0;
-		ok += WriteSetting<std::uint32_t>("uiMinimumFreeBudget:Textures"sv, p.minimumFreeBudgetMB, dbg) ? 1 : 0;
+		ok += EngineHooks::ApplyStreamingBudget(p);
 		ok += WriteSetting<std::uint32_t>("uiUnderBudgetThresholdV2:Textures"sv, p.underBudgetThresholdMB, dbg) ? 1 : 0;
 
 		ok += WriteSetting<bool>("bMipBiasEnabled:Display"sv, p.mipBiasEnabled, dbg) ? 1 : 0;
@@ -348,15 +330,9 @@ namespace STQC
 		//   2 = Auto [Default]: enforces bTempMenusCanDisableUpscalers=0 whenever any temporal
 		//       upscaler (DLSS/FSR2/FSR3/XeSS/OptiScaler) or Frame Generation is active, eliminating
 		//       post-menu context churn (and libxess.dll v1.2 VRAM leaks); also monitored in gameplay.
-		const auto         dlssInfo         = EngineHooks::RefreshDlssRuntimeInfo(false);
+		const auto         dlssInfo         = EngineHooks::GetCachedDlssRuntimeInfo();
 		const std::int32_t keepUpscalerMode = std::clamp(a_settings.keepUpscalerInMenus, 0, 2);
-		const bool         wantKeepInMenus  = (keepUpscalerMode == 1) ||
-		                                      (keepUpscalerMode == 2 && dlssInfo.NeedsOverrideProtection());
-		bool upscalerKeptInMenus = false;
-		if (wantKeepInMenus) {
-			upscalerKeptInMenus = WriteSetting<bool>("bTempMenusCanDisableUpscalers:Display"sv, false, dbg);
-		}
-		EngineHooks::SetKeepUpscalerInMenusMode(keepUpscalerMode, upscalerKeptInMenus);
+		const bool upscalerKeptInMenus = EngineHooks::SetKeepUpscalerInMenusMode(keepUpscalerMode);
 
 		// Update live native hooks (v3.0.1NV SmartCap + Signage 1K + High-VRAM WarmCache + MenuDecayFix + Watchdog + Ordered DLSS Purge)
 		const bool allowWarmOffscreenCache =
@@ -437,6 +413,6 @@ namespace STQC
 			EngineHooks::LogSmartCapStats(a_reason);
 		}
 
-		return ok > 0;
+		return ok == total;
 	}
 }

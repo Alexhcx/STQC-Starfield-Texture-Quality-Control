@@ -1,50 +1,69 @@
 <#
 .SYNOPSIS
-    Unified build pipeline for STQC v3.1.2 (SFSE Native C++23 + stqc-v-3-1-2.esm + BA2).
-    Usage:
-      powershell -ExecutionPolicy Bypass -File build-all.ps1
-      powershell -ExecutionPolicy Bypass -File build-all.ps1 -SkipCpp
-      powershell -ExecutionPolicy Bypass -File build-all.ps1 -DeployToData
+    Builds the SFSE DLL, localized ESM and BA2. See README.md for tool locations.
 #>
 [CmdletBinding()]
 param(
+    [ValidatePattern('^[A-Za-z0-9_-]+$')]
     [string]$PluginName = "stqc-v-3-1-2",
+    [string]$StarfieldDir = $env:STARFIELD_DIR,
+    [string]$PapyrusBase = $env:STQC_PAPYRUS_BASE,
+    [string]$SpriggitCli = $env:STQC_SPRIGGIT_CLI,
     [switch]$SkipCpp,
     [switch]$CleanCpp,
     [switch]$DeployToData
 )
 
 $ErrorActionPreference = "Stop"
+if (!$StarfieldDir) { throw "Set STARFIELD_DIR or pass -StarfieldDir." }
+$data = Join-Path $StarfieldDir 'Data'
+$compiler = Join-Path $StarfieldDir 'Tools\Papyrus Compiler\PapyrusCompiler.exe'
+$archive = Join-Path $StarfieldDir 'Tools\Archive2\Archive2.exe'
+if (!$PapyrusBase) { $PapyrusBase = Join-Path $data 'Scripts\Source\Base' }
+$flags = Join-Path $PapyrusBase 'Starfield_Papyrus_Flags.flg'
+if (!$SpriggitCli) { $SpriggitCli = (Get-Command Spriggit.CLI.exe -ErrorAction Stop).Source }
+foreach ($path in @($data, $compiler, $archive, $flags, $SpriggitCli)) {
+    if (!(Test-Path -LiteralPath $path)) { throw "Required build input missing: $path" }
+}
+if (!(dotnet --list-sdks)) { throw "Spriggit needs the .NET SDK on PATH to install its Starfield translator." }
 
-$modRoot     = $PSScriptRoot
-$projectRoot = Split-Path -Parent (Split-Path -Parent $modRoot)
+if (!$SkipCpp) { & "$PSScriptRoot\build-sfse.ps1" -Clean:$CleanCpp }
+$build = Join-Path $PSScriptRoot 'build'
+$native = Join-Path $build 'SFSE\Plugins'
+$sources = Join-Path $PSScriptRoot 'papyrus'
+# Keep the published ModKey stable across DLL releases and isolate custom builds.
+$yaml = if ($PluginName -ceq 'stqc-v-3-1-2') { Join-Path $PSScriptRoot 'spriggit' } else { Join-Path $build "yaml-$PluginName" }
+& "$PSScriptRoot\generate-stqc-yaml.ps1" -PluginName $PluginName -OutputDir $yaml
 
-if (-not $SkipCpp) {
-    Write-Host "[STQC v3.1.2] 1/3 Building native SFSE DLL (STQC.dll)..." -ForegroundColor Cyan
-    if ($CleanCpp) {
-        & (Join-Path $modRoot "build-sfse.ps1") -Clean
-    } else {
-        & (Join-Path $modRoot "build-sfse.ps1")
+# Package only this build's files. An old .pex or localization table must never enter the BA2.
+$stage = Join-Path $build "package-$([guid]::NewGuid())"
+$scripts = Join-Path $stage 'Scripts'
+$strings = Join-Path $stage 'Strings'
+$esm = "$PluginName.esm"
+$ba2 = "$PluginName - Main.ba2"
+New-Item -ItemType Directory -Path $scripts -Force | Out-Null
+try {
+    & $compiler $sources "-f=$flags" "-i=$sources;$PapyrusBase" "-o=$scripts" -op -all
+    if ($LASTEXITCODE -ne 0) { throw "Papyrus compilation failed ($LASTEXITCODE)." }
+    & $SpriggitCli deserialize -i $yaml -o "$stage\$esm" -d $data
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path "$stage\$esm") -or !(Test-Path "$strings\*.strings")) {
+        throw "Spriggit failed to produce a localized ESM ($LASTEXITCODE)."
     }
+    & $archive "$scripts,$strings" "-create=$stage\$ba2" "-root=$stage" "-format=General" "-compression=None"
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path "$stage\$ba2")) { throw "Archive2 failed ($LASTEXITCODE)." }
+    Copy-Item -LiteralPath "$stage\$esm","$stage\$ba2" -Destination $build -Force
+} finally {
+    Remove-Item -LiteralPath $stage -Recurse -Force
 }
 
-Write-Host "[STQC v3.1.2] 2/3 Generating minimal zero-conflict ESM YAML ($PluginName.esm)..." -ForegroundColor Cyan
-& (Join-Path $modRoot "generate-stqc-yaml.ps1") -PluginName $PluginName
-
-Write-Host "[STQC v3.1.2] 3/3 Compiling Papyrus, building $PluginName.esm & packing $PluginName - Main.ba2..." -ForegroundColor Cyan
 if ($DeployToData) {
-    & (Join-Path $projectRoot "scripts\build-mod.ps1") -ModName "STQC" -PluginName $PluginName -DeployToData
-    $config = Get-Content (Join-Path $projectRoot "config.json") -Raw | ConvertFrom-Json
-    $sfseDest = Join-Path $config.paths.starfieldData "SFSE\Plugins"
-    New-Item -ItemType Directory -Force -Path $sfseDest | Out-Null
-    Copy-Item -Path (Join-Path $modRoot "build\SFSE\Plugins\STQC.dll") -Destination (Join-Path $sfseDest "STQC.dll") -Force
-    $iniDest = Join-Path $sfseDest "STQC.ini"
-    if (-not (Test-Path $iniDest)) {
-        Copy-Item -Path (Join-Path $modRoot "build\SFSE\Plugins\STQC.ini") -Destination $iniDest -Force
+    $dest = Join-Path $data 'SFSE\Plugins'
+    if (!(Test-Path "$native\STQC.dll")) { throw "Build the SFSE plugin before deployment." }
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    Copy-Item -LiteralPath "$build\$esm","$build\$ba2" -Destination $data -Force
+    Copy-Item -LiteralPath "$native\STQC.dll" -Destination $dest -Force
+    if (!(Test-Path "$dest\STQC.ini")) {
+        Copy-Item -LiteralPath "$PSScriptRoot\sfse\STQC.ini" -Destination $dest
     }
-    Write-Host "[STQC v3.1.2] Deployed SFSE plugin to $sfseDest" -ForegroundColor Yellow
-} else {
-    & (Join-Path $projectRoot "scripts\build-mod.ps1") -ModName "STQC" -PluginName $PluginName
 }
-
-Write-Host "[STQC v3.1.2] Full build complete! Artifacts in $modRoot\build" -ForegroundColor Green
+Write-Host "[STQC] Build complete: $build" -ForegroundColor Green
