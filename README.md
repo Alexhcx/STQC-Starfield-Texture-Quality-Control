@@ -122,6 +122,7 @@ bDebugLog = 1
 
 ## Compatibility
 
+- **OptiScaler:** STQC checks loaded modules for `OptiScaler.dll` or an OptiScaler version resource under `dxgi.dll`, `winmm.dll`, `d3d12.dll`, `dbghelp.dll`, `version.dll`, `wininet.dll`, `winhttp.dll` or `nvngx.dll`. Look for `optiscaler=true (dxgi.dll)` or the corresponding filename in `STQC.log`. An INI alone does not count.
 - **Texture Packs / Retextures (1K / 2K / 4K):** 100% compatible. STQC controls the engine's mip-streaming tiering on top of any installed texture replacers.
 - **INI Tweaks / Performance Mods:** Compatible, but STQC will take priority over the specific texture streamer INI settings it manages (`bLimitStreamer`, `uiDefaultDegradeLevel`, `fTextureDegradeScreenSize0..3`, `fLODDegradeDistance0..3`, `uiMinimumFreeBudget`, `uiUnderBudgetThresholdV2`, `fMipBiasOffset`, etc.).
 - **Starfield version:** Native hooks target Starfield `1.16.244`. Signature mismatches disable the affected features. A new runtime still requires validation of the engine layouts and thread behavior.

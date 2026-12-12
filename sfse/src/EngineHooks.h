@@ -29,7 +29,7 @@ namespace STQC
 		bool          dlssFrameGenActive{ false };
 		bool          fsr3FrameGenActive{ false };
 		bool          anyFrameGenActive{ false };     // true for DLSS-G (1) OR FSR3-FG (2)
-		bool          optiScalerDetected{ false };    // OptiScaler.dll or OptiScaler.ini in game root
+		bool          optiScalerDetected{ false };    // Loaded OptiScaler.dll or confirmed renamed module
 		bool          dlssModuleLoaded{ false };
 		bool          driverOverrideActive{ false };  // Loaded from ProgramData\NVIDIA\NGX\...
 		bool          isDlss4Transformer{ false };    // nvngx_dlss major >= 310 (DLSS 4 / 4.5+)

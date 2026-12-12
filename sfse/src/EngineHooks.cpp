@@ -20,6 +20,7 @@
 #include "Version.h"
 #include "EngineSettings.h"
 #include "ModulePath.h"
+#include "ModuleVersion.h"
 #include "hooks/CodeBuf.h"
 #include "TextureController.h"
 
@@ -38,7 +39,6 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-#include <winver.h>
 #include <wrl/client.h>
 
 // Windows wingdi.h defines ERROR as 0, colliding with REX::ERROR
@@ -2004,54 +2004,9 @@ namespace STQC
 			a_outMajor = 0;
 			a_outMinor = 0;
 			a_outPatch = 0;
-			if (!a_path || a_path[0] == L'\0') {
-				return false;
-			}
-
-			using GetVerSizeFn = DWORD(WINAPI*)(LPCWSTR, LPDWORD);
-			using GetVerInfoFn = BOOL(WINAPI*)(LPCWSTR, DWORD, DWORD, LPVOID);
-			using VerQueryFn   = BOOL(WINAPI*)(LPCVOID, LPCWSTR, LPVOID*, PUINT);
-
-			static std::once_flag s_verOnce;
-			static GetVerSizeFn   s_getVerSize = nullptr;
-			static GetVerInfoFn   s_getVerInfo = nullptr;
-			static VerQueryFn     s_verQuery   = nullptr;
-
-			std::call_once(s_verOnce, []() {
-				HMODULE verMod = GetModuleHandleW(L"version.dll");
-				if (!verMod) {
-					verMod = LoadLibraryW(L"version.dll");
-				}
-				if (verMod) {
-					s_getVerSize = reinterpret_cast<GetVerSizeFn>(GetProcAddress(verMod, "GetFileVersionInfoSizeW"));
-					s_getVerInfo = reinterpret_cast<GetVerInfoFn>(GetProcAddress(verMod, "GetFileVersionInfoW"));
-					s_verQuery   = reinterpret_cast<VerQueryFn>(GetProcAddress(verMod, "VerQueryValueW"));
-				}
-			});
-
-			if (!s_getVerSize || !s_getVerInfo || !s_verQuery) {
-				return false;
-			}
-
-			DWORD handle = 0;
-			const DWORD infoSize = s_getVerSize(a_path, &handle);
-			if (infoSize == 0 || infoSize > 262144u) {
-				return false;
-			}
-
-			std::vector<std::uint8_t> buf(infoSize);
-			if (!s_getVerInfo(a_path, 0, infoSize, buf.data())) {
-				return false;
-			}
-
-			LPVOID fixedPtr = nullptr;
-			UINT   fixedLen = 0;
-			if (!s_verQuery(buf.data(), L"\\", &fixedPtr, &fixedLen) || !fixedPtr || fixedLen < sizeof(VS_FIXEDFILEINFO)) {
-				return false;
-			}
-
-			const auto* ffi = reinterpret_cast<const VS_FIXEDFILEINFO*>(fixedPtr);
-			if (ffi->dwSignature != 0xFEEF04BDu) {
+			const ModuleVersion version{ a_path };
+			const auto* ffi = version.FixedInfo();
+			if (!ffi) {
 				return false;
 			}
 
@@ -2087,19 +2042,7 @@ namespace STQC
 			info.fsr3FrameGenActive = (info.frameGenTech == 2u);
 			info.anyFrameGenActive  = (info.frameGenTech == 1u || info.frameGenTech == 2u);
 
-			// Passive OptiScaler detection (handles renamed proxy DLLs like dxgi.dll/winmm.dll/nvngx.dll)
-			{
-				const auto exePath = ModulePath();
-				if (!exePath.empty()) {
-					std::error_code ec;
-					const auto      gameDir = exePath.parent_path();
-					if (std::filesystem::exists(gameDir / L"OptiScaler.ini", ec) ||
-					    std::filesystem::exists(gameDir / L"OptiScaler.dll", ec)) {
-						info.optiScalerDetected = true;
-					}
-				}
-			}
-
+			std::string optiModule;
 			std::string dlssSourcePath;
 			bool        haveOverrideVersion = false;
 			bool        haveSlDlssVersion   = false;
@@ -2199,9 +2142,10 @@ namespace STQC
 								info.xessPatch = pat;
 							}
 						}
-						// 5. OptiScaler module check (in case loaded from a non-root plugin path)
-						if (modName.find(L"optiscaler") != std::wstring::npos) {
+						// 5. Only loaded modules count; an INI can outlive the installation.
+						if (!info.optiScalerDetected && ModuleVersion::IsOptiScaler(modName, me.szExePath)) {
 							info.optiScalerDetected = true;
+							optiModule = WideToAscii(me.szModule);
 						}
 					} while (Module32NextW(snap, &me));
 				}
@@ -2242,7 +2186,7 @@ namespace STQC
 					(info.dlssActive && (info.driverOverrideActive || info.isDlss4Transformer) && info.isLegacyStreamline)
 						? " [LEGACY SL2.2 + DLSS4/OVERRIDE MISMATCH]"
 						: "";
-				const char* optiTag = info.optiScalerDetected ? " | optiscaler=true" : "";
+				const auto optiTag = info.optiScalerDetected ? " | optiscaler=true (" + optiModule + ")" : std::string{};
 				const char* fgName  =
 					info.dlssFrameGenActive ? "DLSS-G" :
 					info.fsr3FrameGenActive ? "FSR3-FG" : "Off";
