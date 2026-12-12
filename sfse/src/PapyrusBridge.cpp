@@ -18,6 +18,7 @@
 
 #include "PapyrusBridge.h"
 #include "Config.h"
+#include "EngineHooks.h"
 #include "TextureController.h"
 
 namespace STQC::PapyrusBridge
@@ -37,25 +38,22 @@ namespace STQC::PapyrusBridge
 			return TextureController::GetSingleton().IsReady();
 		}
 
-		void SyncGameplayOptions(
+		void SyncGameplayOptionsEx(
 			std::monostate,
 			std::int32_t a_textureQuality,
 			std::int32_t a_streamingSpeed,
 			std::int32_t a_vramPolicy,
-			std::int32_t a_mipBias)
+			std::int32_t a_mipBias,
+			std::int32_t a_largeTextureOverride)
 		{
 			// Serialize the whole merge/apply/save transaction across Papyrus VM threads.
 			std::scoped_lock lock{ g_syncMutex };
-			auto&      cfg     = Config::GetSingleton();
-			const auto previous = cfg.GetSnapshot();
-			if (!previous.enabled) {
+			auto& cfg = Config::GetSingleton();
+			if (!cfg.GetSnapshot().enabled) {
 				return;
 			}
 			const bool changed = cfg.UpdateFromGameplayOptions(
-				a_textureQuality == -1 ? previous.textureQuality : a_textureQuality,
-				a_streamingSpeed == -1 ? previous.streamingSpeed : a_streamingSpeed,
-				a_vramPolicy == -1 ? previous.vramPolicy : a_vramPolicy,
-				a_mipBias == -1 ? previous.mipBias : a_mipBias);
+				a_textureQuality, a_streamingSpeed, a_vramPolicy, a_mipBias, a_largeTextureOverride);
 
 			const auto snap = cfg.GetSnapshot();
 			// Config compares clamped values. Retry partial applies and failed saves independently.
@@ -65,6 +63,22 @@ namespace STQC::PapyrusBridge
 			if ((changed || g_savePending) && snap.autoSaveFromMenu) {
 				g_savePending = !cfg.Save();
 			}
+		}
+
+		// Keep the four-argument binding for older callers.
+		void SyncGameplayOptions(
+			std::monostate a_self,
+			std::int32_t a_textureQuality,
+			std::int32_t a_streamingSpeed,
+			std::int32_t a_vramPolicy,
+			std::int32_t a_mipBias)
+		{
+			SyncGameplayOptionsEx(a_self, a_textureQuality, a_streamingSpeed, a_vramPolicy, a_mipBias, -1);
+		}
+
+		bool UpdateSpaceState(std::monostate, bool a_inSpace)
+		{
+			return EngineHooks::UpdateSpaceState(a_inSpace);
 		}
 
 		void LogMessage(std::monostate, std::string a_message)
@@ -90,10 +104,12 @@ namespace STQC::PapyrusBridge
 
 		vm->BindNativeMethod(kScriptClass, "IsDllLoaded"sv, &IsDllLoaded, true, false);
 		vm->BindNativeMethod(kScriptClass, "SyncGameplayOptions"sv, &SyncGameplayOptions, true, false);
+		vm->BindNativeMethod(kScriptClass, "SyncGameplayOptionsEx"sv, &SyncGameplayOptionsEx, true, false);
+		vm->BindNativeMethod(kScriptClass, "UpdateSpaceState"sv, &UpdateSpaceState, true, false);
 		vm->BindNativeMethod(kScriptClass, "LogMessage"sv, &LogMessage, true, false);
 
 		g_boundVM = vm;
-		REX::INFO("STQC: Bound 3 native Papyrus methods on '{}'.", kScriptClass);
+		REX::INFO("STQC: Bound 5 native Papyrus methods on '{}'.", kScriptClass);
 		return true;
 	}
 

@@ -71,6 +71,8 @@ namespace
 			RE::BSTEventSource<RE::TESLoadGameEvent>*) override
 		{
 			if (STQC::Config::GetSingleton().GetSnapshot().enabled) {
+				// Do not carry an orbital exemption over to a different save.
+				STQC::EngineHooks::UpdateSpaceState(false);
 				STQC::EngineHooks::RegisterMenuSink();
 				STQC::EngineHooks::ResetMenuState();
 			}
