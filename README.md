@@ -48,6 +48,14 @@ Open **Settings → Gameplay Options** and scroll to **STQC - Texture Quality Co
 
 `STQC.ini` sets the active preset at startup. Loading a save does not import its menu values. Starfield may still display those saved selections until you change them. Only options you change are applied, and `bAutoSaveFromMenu=0` keeps those changes in memory for this session. Update the DLL and the BA2 together.
 
+### If settings appear to reset after restarting
+
+1. Install the matching DLL and BA2. The original 3.1.2 scripts could copy older menu values into the INI when loading a save. Check for older loose `STQC_BridgeQuestScript.pex` and `STQC_BridgePlayerAlias.pex` files overriding the BA2. Keep your existing `STQC.ini` when updating.
+2. Check that `[General]` has `bEnabled=1` and `bAutoSaveFromMenu=1` in the active `Data\SFSE\Plugins\STQC.ini`. With a mod manager, check the file your active profile supplies.
+3. After loading a save, change one STQC option, close the menu, and save the game. Copy `Documents\My Games\Starfield\SFSE\Logs\STQC.log` before restarting. Compare `Saved settings in-place` with `Loaded config from` and `Boot_kPostDataLoad` in the next log. If the values match, the preset persisted even if the menu shows a different selection.
+4. If STQC cannot open the INI for writing but can write to its folder, it saves just the four menu options in `STQC.pending` beside the INI. Look for `Restored menu options` on the next launch. STQC ignores the fallback if the INI's modification time changes, and removes it after the next successful INI save. To discard it manually, close the game and delete `STQC.pending`.
+5. If the log says `Cannot save menu options`, check write access to the active INI and its folder. If it reports a successful save but the next launch reads defaults, check whether the mod manager replaced the INI or selected another profile.
+
 ### 1. STQC: Texture Quality
 
 | Preset | Target Tier / VRAM | Mip Offset | Description |

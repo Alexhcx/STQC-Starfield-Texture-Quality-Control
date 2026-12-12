@@ -1,5 +1,11 @@
 # STQC — Changelog
 
+## Unreleased — Settings persistence
+
+- If `STQC.ini` is read-only but its folder is writable, STQC saves the four Gameplay Options in `STQC.pending` and restores them on restart. Changes to the INI's modification time take precedence. Disabling `bAutoSaveFromMenu` keeps menu changes session-only.
+- The log now includes the four values saved to the INI and reports when the fallback is used or neither file can be written.
+- Added regression coverage for repeated saves with a read-only INI, stale fallback settings, and returning to normal in-place saves.
+
 ## v3.1.2 — Hotfixes 1–4
 
 This changelog covers all changes since the original v3.1.2 release (`2f32e8a`).
