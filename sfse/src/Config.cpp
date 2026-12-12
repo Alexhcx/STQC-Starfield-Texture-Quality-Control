@@ -21,10 +21,97 @@
 #include "ModulePath.h"
 #include "Version.h"
 
+#include <optional>
+
 namespace STQC
 {
 	namespace
 	{
+		// Keep the fallback beside the active INI so it follows the mod manager's
+		// file mapping. Never import another installation's preferences globally.
+		std::filesystem::path PendingPath(std::filesystem::path a_ini)
+		{
+			return a_ini.replace_extension(L".pending");
+		}
+
+		bool IsPendingFile(const std::filesystem::path& a_path)
+		{
+			std::ifstream in(a_path, std::ios::binary);
+			char signature[6]{};
+			return in.read(signature, sizeof(signature)) && std::string_view(signature, sizeof(signature)) == "STQC1 ";
+		}
+
+		std::optional<std::int64_t> IniRevision(const std::filesystem::path& a_ini)
+		{
+			std::error_code ec;
+			const auto time = std::filesystem::last_write_time(a_ini, ec);
+			if (ec || !std::filesystem::is_regular_file(a_ini, ec)) {
+				return std::nullopt;
+			}
+			return time.time_since_epoch().count();
+		}
+
+		bool SavePending(const std::filesystem::path& a_ini, const Settings& a_settings)
+		{
+			const auto revision = IniRevision(a_ini);
+			if (!revision || !a_settings.enabled || !a_settings.autoSaveFromMenu) {
+				return false;
+			}
+			const auto path = PendingPath(a_ini);
+			std::error_code ec;
+			if ((std::filesystem::exists(path, ec) && !IsPendingFile(path)) || ec) {
+				return false;
+			}
+			auto temp = path;
+			temp += L".tmp";
+			std::ofstream out(temp, std::ios::binary | std::ios::noreplace);
+			if (!out) {
+				return false;
+			}
+			out << "STQC1 " << *revision << ' ' << a_settings.textureQuality << ' '
+			    << a_settings.streamingSpeed << ' ' << a_settings.vramPolicy << ' '
+			    << a_settings.mipBias << " END\n";
+			out.close();
+			if (out) {
+				std::filesystem::rename(temp, path, ec);
+				if (!ec) {
+					REX::WARN("STQC: Cannot write '{}'. Saved menu options to '{}' until the INI changes.",
+						PathToUtf8(a_ini), PathToUtf8(path));
+					return true;
+				}
+			}
+			std::filesystem::remove(temp, ec);
+			return false;
+		}
+
+		void LoadPending(const std::filesystem::path& a_ini, Settings& a_settings)
+		{
+			if (!a_settings.enabled || !a_settings.autoSaveFromMenu) {
+				return;
+			}
+			const auto path = PendingPath(a_ini);
+			std::ifstream in(path, std::ios::binary);
+			if (!in) {
+				return;
+			}
+			// A manual edit or replacement of the base INI always wins. Never
+			// partially apply a truncated record or restore advanced settings.
+			std::string tag, end;
+			std::int64_t revision{};
+			int q{}, s{}, v{}, m{};
+			if (!(in >> tag >> revision >> q >> s >> v >> m >> end) ||
+			    tag != "STQC1" || end != "END" || revision != IniRevision(a_ini) ||
+			    q < 0 || q > 5 || s < 0 || s > 4 || v < 0 || v > 5 || m < 0 || m > 4) {
+				REX::WARN("STQC: Ignoring stale or invalid menu options in '{}'.", PathToUtf8(path));
+				return;
+			}
+			a_settings.textureQuality = q;
+			a_settings.streamingSpeed = s;
+			a_settings.vramPolicy = v;
+			a_settings.mipBias = m;
+			REX::INFO("STQC: Restored menu options from '{}'.", PathToUtf8(path));
+		}
+
 		[[nodiscard]] std::string Trim(std::string_view a_sv)
 		{
 			std::size_t start = 0;
@@ -115,7 +202,7 @@ namespace STQC
 
 		std::ifstream in(iniPath);
 		if (!in.is_open()) {
-			REX::WARN("STQC: '{}' not found - using built-in 8 GB VRAM defaults.", PathToUtf8(iniPath));
+			REX::WARN("STQC: Cannot read '{}' - using built-in defaults.", PathToUtf8(iniPath));
 		} else {
 			std::string section;
 			std::string line;
@@ -187,6 +274,9 @@ namespace STQC
 					}
 				}
 			}
+			if (!in.bad()) {
+				LoadPending(iniPath, loaded);
+			}
 		}
 
 		{
@@ -226,7 +316,11 @@ namespace STQC
 		// Vortex NTFS hardlinks stay intact and MO2 does not spawn an Overwrite shadow copy.
 		std::ofstream out(iniPath, std::ios::binary | std::ios::trunc);
 		if (!out.is_open()) {
-			REX::WARN("STQC: Failed to open '{}' for writing.", PathToUtf8(iniPath));
+			if (SavePending(iniPath, snap)) {
+				return true;
+			}
+			REX::WARN("STQC: Cannot save menu options. Check write access to '{}' and its folder. Changes are session-only.",
+				PathToUtf8(iniPath));
 			return false;
 		}
 
@@ -277,9 +371,13 @@ namespace STQC
 			return false;
 		}
 
-		if (snap.debugLog) {
-			REX::INFO("STQC: Saved settings in-place to '{}'.", PathToUtf8(iniPath));
+		const auto pending = PendingPath(iniPath);
+		if (IsPendingFile(pending)) {
+			std::error_code ec;
+			std::filesystem::remove(pending, ec);
 		}
+		REX::INFO("STQC: Saved settings in-place to '{}' (quality={}, speed={}, vramPolicy={}, mipBias={}).",
+			PathToUtf8(iniPath), snap.textureQuality, snap.streamingSpeed, snap.vramPolicy, snap.mipBias);
 		return true;
 	}
 
