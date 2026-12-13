@@ -34,6 +34,8 @@
 #include <filesystem>
 #include <fstream>
 #include <intrin.h>
+#include <memory>
+#include <new>
 #include <Psapi.h>
 #include <shared_mutex>
 #include <thread>
@@ -172,6 +174,10 @@ namespace STQC
 		// BA2 indexes plus live resource IDs or, with VCO, loose DDS names.
 		std::shared_mutex                           g_protectedIdMutex;
 		std::unordered_set<TexIdKey, TexIdHash>     g_protectedTexIds;
+		// Temporary ID snapshot for bindings that precede the loose-file index.
+		// Protected by g_protectedIdMutex; never read game-owned memory from the scanner.
+		std::unique_ptr<TexIdKey[]>                 g_earlyBindings;
+		std::atomic<bool>                           g_trackingEarlyBindings{ false };
 		// Owned until the game's quit event. Never join workers from DLL_PROCESS_DETACH.
 		std::mutex g_workerMutex;
 		std::atomic<bool> g_stopping{ false };
@@ -555,10 +561,62 @@ namespace STQC
 			return false;
 		}
 
-		[[nodiscard]] bool IsProtectedTexId(const TexIdKey& a_key) noexcept
+		void BeginEarlyBindings() noexcept
 		{
-			std::shared_lock lock{ g_protectedIdMutex };
-			return g_protectedTexIds.contains(a_key);
+			// Allocate once before installing the capture hooks. No allocations on bind.
+			g_earlyBindings.reset(new (std::nothrow) TexIdKey[kMaxTrackedHandles]{});
+			if (!g_earlyBindings) {
+				REX::WARN("STQC: Unable to retain pre-index texture IDs; signage will update on rebind.");
+				return;
+			}
+			g_trackingEarlyBindings.store(true, std::memory_order_release);
+		}
+
+		std::uint32_t PublishCapEntry(std::uint32_t a_handle, const TexIdKey& a_key, std::uint32_t a_packed) noexcept
+		{
+			const auto store = [&] {
+				if (a_handle < kMaxTrackedHandles) {
+					g_texCapTable[a_handle].store(a_packed, std::memory_order_relaxed);
+					UpdateMaxSeenHandle(a_handle);
+				}
+				return a_packed;
+			};
+			if (g_trackingEarlyBindings.load(std::memory_order_acquire)) {
+				std::unique_lock lock{ g_protectedIdMutex };
+				if (g_earlyBindings) {
+					// A recycled handle must only inherit its latest texture's classification.
+					if (a_handle < kMaxTrackedHandles) {
+						g_earlyBindings[a_handle] = a_key;
+					}
+					return store();
+				}
+			}
+			if ((a_packed & kEntryProtectedBit) == 0) {
+				std::shared_lock lock{ g_protectedIdMutex };
+				if (g_protectedTexIds.contains(a_key)) {
+					a_packed |= kEntryProtectedBit;
+				}
+			}
+			return store();
+		}
+
+		std::uint32_t FinishEarlyBindings() noexcept
+		{
+			std::unique_lock lock{ g_protectedIdMutex };
+			if (!g_earlyBindings) {
+				return 0;
+			}
+			std::uint32_t tagged = 0;
+			const auto last = g_maxSeenHandle.load(std::memory_order_relaxed);
+			for (std::uint32_t i = 0; i <= last && i < kMaxTrackedHandles; ++i) {
+				if (g_earlyBindings[i].b != 0 && g_protectedTexIds.contains(g_earlyBindings[i])) {
+					g_texCapTable[i].fetch_or(kEntryProtectedBit, std::memory_order_relaxed);
+					++tagged;
+				}
+			}
+			g_earlyBindings.reset();
+			g_trackingEarlyBindings.store(false, std::memory_order_release);
+			return tagged;
 		}
 
 		void RegisterProtectedTexId(const TexIdKey& a_key) noexcept
@@ -774,11 +832,11 @@ namespace STQC
 			}
 		}
 
-		void StartWorker(PTP_WORK& a_work, PTP_WORK_CALLBACK a_callback) noexcept
+		bool StartWorker(PTP_WORK& a_work, PTP_WORK_CALLBACK a_callback) noexcept
 		{
 			std::scoped_lock lock{ g_workerMutex };
 			if (a_work || g_stopping.load(std::memory_order_acquire)) {
-				return;
+				return a_work != nullptr;
 			}
 			a_work = CreateThreadpoolWork(a_callback, nullptr, nullptr);
 			if (a_work) {
@@ -786,6 +844,7 @@ namespace STQC
 			} else {
 				REX::WARN("STQC: Failed to schedule background work ({}).", GetLastError());
 			}
+			return a_work != nullptr;
 		}
 
 		void CALLBACK ScanSignage(PTP_CALLBACK_INSTANCE, void*, PTP_WORK) noexcept
@@ -796,6 +855,7 @@ namespace STQC
 				const auto exePath = ModulePath();
 				if (exePath.empty()) {
 					REX::WARN("STQC v2.0 Signage1K: failed to resolve Starfield.exe path for BA2 scan.");
+					FinishEarlyBindings();
 					return;
 				}
 
@@ -861,6 +921,7 @@ namespace STQC
 					}
 				}
 				g_scanProtectedIndexed.store(inserted, std::memory_order_release);
+				const auto earlyTagged = FinishEarlyBindings();
 
 				// Retroactively tag any BA2 metadata entries committed while the scan was running
 				std::uint32_t retroTagged = 0;
@@ -877,14 +938,16 @@ namespace STQC
 
 				const auto elapsed = NowMs() - t0;
 				REX::INFO(
-					"STQC Signage1K: scanned {} BA2 archives in {} ms (BA2 matches={}, loose DDS matches={}, new={}, retroTagged={}).",
+					"STQC Signage1K: scanned {} BA2 archives in {} ms (BA2 matches={}, loose DDS matches={}, new={}, early handles={}, retroTagged={}).",
 					scannedArchives,
 					elapsed,
 					ba2Matches,
 					collected.size() - ba2Matches,
 					inserted,
+					earlyTagged,
 					retroTagged);
 			} catch (const std::exception& e) {
+				FinishEarlyBindings();
 				REX::WARN("STQC: Signage scan interrupted: {}", e.what());
 			}
 		}
@@ -1005,19 +1068,10 @@ namespace STQC
 							*reinterpret_cast<const std::uint32_t*>(texObj + 0x0C),
 							*reinterpret_cast<const std::uint32_t*>(texObj + 0x10)
 						};
-						const bool          isProtected = IsProtectedTexId(key);
-						const std::uint32_t packed      = PackCapEntry(min512, min1K, min2K, bucket, true, isProtected);
-						{
-							std::unique_lock lock{ g_ba2MapMutex };
-							g_ba2MetaByTexId[key] = packed;
-						}
-
-						// If this texture already has a registered handle, update flat table immediately
 						const std::uint32_t handle = *reinterpret_cast<const std::uint32_t*>(texObj + 0x38);
-						if (handle < kMaxTrackedHandles) {
-							g_texCapTable[handle].store(packed, std::memory_order_relaxed);
-							UpdateMaxSeenHandle(handle);
-						}
+						const auto packed = PackCapEntry(min512, min1K, min2K, bucket, true, false);
+						std::unique_lock lock{ g_ba2MapMutex };
+						g_ba2MetaByTexId[key] = PublishCapEntry(handle, key, packed);
 					}
 				}
 			}
@@ -1075,12 +1129,8 @@ namespace STQC
 			const std::uint8_t maxDeg = block[0x301 + static_cast<std::size_t>(slot) * 4];
 
 			if (packed != 0) {
-				if ((packed & kEntryProtectedBit) == 0 && IsProtectedTexId(key)) {
-					packed |= kEntryProtectedBit;
-				}
 				packed = (packed & ~kEntryCurDegMask) | ((static_cast<std::uint32_t>(curDeg) & 7u) << 29);
-				g_texCapTable[a_handle].store(packed, std::memory_order_relaxed);
-				UpdateMaxSeenHandle(a_handle);
+				PublishCapEntry(a_handle, key, packed);
 				return;
 			}
 
@@ -1113,11 +1163,7 @@ namespace STQC
 			const std::uint8_t  min1K       = calcMinDeg(1024ULL * 1024ULL);
 			const std::uint8_t  min2K       = calcMinDeg(2048ULL * 2048ULL);
 			const std::uint8_t  bucket      = ClassifyPixelBucket(nativeW, nativeH);
-			const bool          isProtected = IsProtectedTexId(key);
-			const std::uint32_t ddsVal      = PackCapEntry(min512, min1K, min2K, bucket, false, isProtected, curDeg);
-
-			g_texCapTable[a_handle].store(ddsVal, std::memory_order_relaxed);
-			UpdateMaxSeenHandle(a_handle);
+			PublishCapEntry(a_handle, key, PackCapEntry(min512, min1K, min2K, bucket, false, false, curDeg));
 		}
 
 		void Hook_BindTexDesc1(void* a_mgr, std::uint32_t a_handle, const std::uint8_t* a_gpuRes)
@@ -4535,9 +4581,15 @@ namespace STQC
 			g_mainThreadId.store(GetCurrentThreadId(), std::memory_order_release);
 		}
 
-		const bool capOk   = InstallSmartCapCaptureHooks(base);
-		const bool resOk   = InstallBSResIdHook(base);
-		const bool degOk   = InstallDegradeHooks(base);
+		const bool resOk = InstallBSResIdHook(base);
+		if (!resOk) {
+			BeginEarlyBindings();
+		}
+		const bool capOk = InstallSmartCapCaptureHooks(base);
+		const bool degOk = InstallDegradeHooks(base);
+		if (!capOk || !degOk) {
+			FinishEarlyBindings();
+		}
 		const bool decayOk = InstallMenuDecayFixHook(base);
 		const bool menuOk  = InstallMenuLagFixHook(base);
 		(void)BindPendingEvictGuard(base);
@@ -4557,7 +4609,9 @@ namespace STQC
 		// Start background work at kPostDataLoad, outside Wine/Proton DLL init.
 		if (g_smartCapHooksInstalled.load(std::memory_order_acquire) &&
 		    g_degradeHooksInstalled.load(std::memory_order_acquire)) {
-			StartWorker(g_signageWork, ScanSignage);
+			if (!StartWorker(g_signageWork, ScanSignage)) {
+				FinishEarlyBindings();
+			}
 		}
 		EnsureDxgiAdapter();
 		(void)RefreshDlssRuntimeInfoImpl(true);
@@ -4729,6 +4783,7 @@ namespace STQC
 				CloseThreadpoolWork(work);
 			}
 		}
+		FinishEarlyBindings();
 	}
 
 	void EngineHooks::LogSmartCapStats(std::string_view a_reason)
