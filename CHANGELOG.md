@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### VCO body tattoos
+
+- Fixed a conflict with Vitruvian Character Overhaul that could prevent tattoo packs such as Syeeb's VCO Body Tattoos from appearing on the body. STQC now leaves the resource ID function intact when it detects `VCOCore.dll`.
+- With VCO installed, the Very Low preset still identifies signs from BA2 archives. Signs added only as loose files may use the standard 512px cap. No INI change is required.
+
 ### 4K+ Texture Override
 
 - Added **STQC: 4K+ Texture Override** to Gameplay Options and `iLargeTextureOverride` to `[TextureQuality]` in `STQC.ini`. Choose **Off** (`0`, default), **Space Only** (`1`) or **Always** (`2`).
