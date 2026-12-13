@@ -151,15 +151,19 @@ bDebugLog = 1
 
 ## Compatibility
 
-- **Vitruvian Character Overhaul (VCO):** VCO checks the original code of the game's resource ID function before applying tattoo materials. When STQC detects `VCOCore.dll`, it skips its optional live signage hook. Very Low still protects signs indexed from BA2 archives, but signs added only as loose files may use the 512px cap. This works independently of the 4K+ override.
+- **Vitruvian Character Overhaul (VCO):** When STQC detects `VCOCore.dll`, it leaves the game's resource ID function intact for VCO tattoo materials. A background scan identifies signs in BA2 archives and loose DDS files, including those already loaded when the scan finishes. The same 1K signage protection applies on Very Low, independently of the 4K+ override.
 - **OptiScaler:** STQC checks loaded modules for `OptiScaler.dll` or an OptiScaler version resource under `dxgi.dll`, `winmm.dll`, `d3d12.dll`, `dbghelp.dll`, `version.dll`, `wininet.dll`, `winhttp.dll` or `nvngx.dll`. Look for `optiscaler=true (dxgi.dll)` or the corresponding filename in `STQC.log`. An INI alone does not count.
 - **Texture Packs / Retextures (1K / 2K / 4K):** 100% compatible. STQC controls the engine's mip-streaming tiering on top of any installed texture replacers.
 - **INI Tweaks / Performance Mods:** Compatible, but STQC will take priority over the specific texture streamer INI settings it manages (`bLimitStreamer`, `uiDefaultDegradeLevel`, `fTextureDegradeScreenSize0..3`, `fLODDegradeDistance0..3`, `uiMinimumFreeBudget`, `uiUnderBudgetThresholdV2`, `fMipBiasOffset`, etc.).
 - **Starfield version:** Native hooks target Starfield `1.16.244`. Signature mismatches disable the affected features. A new runtime still requires validation of the engine layouts and thread behavior.
 
-### Checking VCO tattoos
+### Checking VCO tattoos and signage
 
-Restart Starfield through SFSE after updating. In `Documents\My Games\Starfield\SFSE\Logs`, look for `VCOCore detected` in `STQC.log`. The conflict reported as `material: resource id not matched (id 137049)` in `VCOCore.log` should be gone. In the character creator, select a tattoo supported by the character's body type and check it both in the preview and after closing the menu.
+Start Starfield through SFSE with the mods enabled in the same profile. Logs are in `Documents\My Games\Starfield\SFSE\Logs`.
+
+1. Check `STQC.log` for `VCOCore detected`. Check that `VCOCore.log` does not report `material: resource id not matched (id 137049)`. Select a tattoo that supports the character's body type and check it in the preview and after leaving the character creator.
+2. Check `Signage1K: scanned` in `STQC.log`. `loose DDS matches` counts matching filenames in the game's `Data\Textures` and `Documents\My Games\Starfield\Data\Textures`. Zero is normal if all signs are archived. `early handles` counts textures tagged retroactively.
+3. To verify the 1K target, enable SmartCap and `bProtectSignageOnVeryLow`, select **Very Low**, turn off the 4K+ override and approach a high-resolution sign. The periodic `signage1K` hit counter records when STQC relaxes the 512px cap. Restart after adding loose texture files so the startup scan sees them.
 
 ---
 
