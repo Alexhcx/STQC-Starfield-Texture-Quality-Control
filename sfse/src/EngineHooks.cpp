@@ -3572,6 +3572,16 @@ namespace STQC
 
 		bool InstallBSResIdHook(std::uintptr_t a_base)
 		{
+			// VCOCore validates the first 16 bytes of Address Library ID 137049
+			// before binding tattoo materials. Check the game's virtual Data path
+			// as well as loaded modules: SFSE can initialize STQC before VCO.
+			std::error_code ec;
+			if (GetModuleHandleW(L"VCOCore.dll") ||
+			    std::filesystem::is_regular_file(ModulePath().parent_path() / L"Data\\SFSE\\Plugins\\VCOCore.dll", ec)) {
+				REX::INFO("STQC: VCOCore detected; skipping live signage hook to preserve tattoo materials (BA2 signage index still active).");
+				return false;
+			}
+
 			// Exact 13-byte prologue of BSResource::ID::GenerateFromPath (0x1427D7580):
 			//   push rbx; push rdi; push r12; push r13; push r15; sub rsp, 30h
 			static constexpr std::uint8_t kExpPrologue[] = {
