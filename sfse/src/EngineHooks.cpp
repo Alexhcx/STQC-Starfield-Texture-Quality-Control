@@ -23,6 +23,8 @@
 #include "ModuleVersion.h"
 #include "hooks/CodeBuf.h"
 #include "TextureController.h"
+#include "RE/B/BSCRC32.h"
+#include "SFSE/Logger.h"
 
 #include <algorithm>
 #include <chrono>
@@ -167,16 +169,16 @@ namespace STQC
 		std::unordered_map<TexIdKey, std::uint32_t, TexIdHash> g_ba2MetaByTexId;
 
 		// Set of protected signage/kiosk/billboard/poster/screen/decal TexIdKeys
-		// populated from both Data\*.ba2 DX10 indexes (async boot scan) and live BSResource::ID::GenerateFromPath
+		// BA2 indexes plus live resource IDs or, with VCO, loose DDS names.
 		std::shared_mutex                           g_protectedIdMutex;
 		std::unordered_set<TexIdKey, TexIdHash>     g_protectedTexIds;
 		// Owned until the game's quit event. Never join workers from DLL_PROCESS_DETACH.
 		std::mutex g_workerMutex;
 		std::atomic<bool> g_stopping{ false };
-		PTP_WORK g_ba2Work = nullptr;
+		PTP_WORK g_signageWork = nullptr;
 		PTP_WORK g_samplerWork = nullptr;
 		std::atomic<bool>                           g_bsResIdHookInstalled{ false };
-		std::atomic<std::uint32_t>                  g_ba2ProtectedIndexed{ 0 };
+		std::atomic<std::uint32_t>                  g_scanProtectedIndexed{ 0 };
 		std::atomic<std::uint32_t>                  g_runtimeProtectedIndexed{ 0 };
 		std::atomic<std::uint64_t>                  g_signagePromotedHits{ 0 };
 
@@ -444,7 +446,7 @@ namespace STQC
 		// -------------------------------------------------------------------------
 		// Signage / Kiosk / Billboard / Poster / Screen / Decal Path Classifier
 		// Protects readable/detailed small props at 1K quality on Very Low (512px).
-		// Zero heap allocations; runs on both async BA2 index scan and live BSResIdGen.
+		// Shared by the BA2 scan, loose DDS scan and live BSResIdGen.
 		// -------------------------------------------------------------------------
 		[[nodiscard]] bool HasSignToken(std::string_view a_sv) noexcept
 		{
@@ -582,6 +584,65 @@ namespace STQC
 			}
 			if (IsProtectedSignagePath(std::string_view{ a_path })) {
 				RegisterProtectedTexId(*a_outId);
+			}
+		}
+
+		// Match BSResource::ID without invoking engine code on a background thread.
+		// Both CRCs start at zero; the directory includes "textures" but not "Data".
+		[[nodiscard]] TexIdKey LooseDdsKey(std::string a_path) noexcept
+		{
+			for (auto& ch : a_path) {
+				if (ch == '/') {
+					ch = '\\';
+				} else if (ch >= 'A' && ch <= 'Z') {
+					ch = static_cast<char>(ch + ('a' - 'A'));
+				}
+			}
+			const std::string_view path{ a_path };
+			const auto slash = path.rfind('\\');
+			if (slash == path.npos || !path.ends_with(".dds"sv) || slash + 5 >= path.size()) {
+				return {};
+			}
+			const auto crc = [](std::string_view text) {
+				return RE::detail::GenerateCRC32({ reinterpret_cast<const std::uint8_t*>(text.data()), text.size() });
+			};
+			return { crc(path.substr(slash + 1, path.size() - slash - 5)), 0x00736464u, crc(path.substr(0, slash)) };
+		}
+
+		void ScanLooseSignage(const std::filesystem::path& a_dataDir, std::vector<TexIdKey>& a_outKeys)
+		{
+			namespace fs = std::filesystem;
+			std::error_code ec;
+			const auto root = a_dataDir / L"Textures";
+			if (!fs::is_directory(root, ec)) {
+				return;
+			}
+			// Preserve virtual paths supplied by mod managers. Never open the DDS,
+			// resolve it to a physical mod directory or follow directory junctions.
+			constexpr auto opts = fs::directory_options::skip_permission_denied;
+			fs::recursive_directory_iterator it(root, opts, ec), end;
+			for (; it != end && !g_stopping.load(std::memory_order_acquire); it.increment(ec)) {
+				const auto& path = it->path();
+				if (it->is_directory(ec)) {
+					const auto attrs = GetFileAttributesW(path.c_str());
+					if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+						it.disable_recursion_pending();
+					}
+					continue;
+				}
+				if (!it->is_regular_file(ec) || _wcsicmp(path.extension().c_str(), L".dds") != 0) {
+					continue;
+				}
+				auto relative = PathToUtf8(path.lexically_relative(a_dataDir));
+				if (IsProtectedSignagePath(relative)) {
+					const auto key = LooseDdsKey(std::move(relative));
+					if (key.b != 0) {
+						a_outKeys.push_back(key);
+					}
+				}
+			}
+			if (ec) {
+				REX::WARN("STQC: Incomplete loose signage scan of '{}': {}", PathToUtf8(root), ec.value());
 			}
 		}
 
@@ -740,26 +801,19 @@ namespace STQC
 
 				const std::filesystem::path dataDir = exePath.parent_path() / L"Data";
 				std::error_code             ec;
-				if (!std::filesystem::exists(dataDir, ec)) {
-					REX::WARN("STQC v2.0 Signage1K: Data directory not found for BA2 scan.");
-					return;
-				}
-
 				std::vector<TexIdKey> collected;
 				collected.reserve(8192);
 				std::uint32_t scannedArchives = 0;
 
-				for (const auto& entry : std::filesystem::directory_iterator(dataDir, ec)) {
+				std::filesystem::directory_iterator it(dataDir, ec), end;
+				for (; it != end; it.increment(ec)) {
 					if (g_stopping.load(std::memory_order_acquire)) {
 						return;
 					}
-					if (ec) {
-						break;
-					}
-					if (!entry.is_regular_file(ec)) {
+					if (!it->is_regular_file(ec)) {
 						continue;
 					}
-					const auto& path = entry.path();
+					const auto& path = it->path();
 					auto        ext  = path.extension().wstring();
 					std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) {
 						return (c >= L'A' && c <= L'Z') ? static_cast<wchar_t>(c + (L'a' - L'A')) : c;
@@ -780,6 +834,18 @@ namespace STQC
 					++scannedArchives;
 					ScanSingleBA2ForSignage(path, collected);
 				}
+				if (ec) {
+					REX::WARN("STQC: Incomplete BA2 directory scan: {}", ec.value());
+				}
+
+				const auto ba2Matches = collected.size();
+				if (!g_bsResIdHookInstalled.load(std::memory_order_acquire)) {
+					ScanLooseSignage(dataDir, collected);
+					if (const auto logs = SFSE::log::log_directory()) {
+						// My Games\Starfield\SFSE\Logs -> My Games\Starfield\Data
+						ScanLooseSignage(logs->parent_path().parent_path() / L"Data", collected);
+					}
+				}
 
 				if (g_stopping.load(std::memory_order_acquire)) {
 					return;
@@ -794,7 +860,7 @@ namespace STQC
 						}
 					}
 				}
-				g_ba2ProtectedIndexed.store(inserted, std::memory_order_release);
+				g_scanProtectedIndexed.store(inserted, std::memory_order_release);
 
 				// Retroactively tag any BA2 metadata entries committed while the scan was running
 				std::uint32_t retroTagged = 0;
@@ -811,14 +877,15 @@ namespace STQC
 
 				const auto elapsed = NowMs() - t0;
 				REX::INFO(
-					"STQC v2.1 Signage1K: scanned {} BA2 archives in {} ms (matched={}, new={}, retroTagged={}).",
+					"STQC Signage1K: scanned {} BA2 archives in {} ms (BA2 matches={}, loose DDS matches={}, new={}, retroTagged={}).",
 					scannedArchives,
 					elapsed,
-					collected.size(),
+					ba2Matches,
+					collected.size() - ba2Matches,
 					inserted,
 					retroTagged);
 			} catch (const std::exception& e) {
-				REX::WARN("STQC: BA2 signage scan interrupted: {}", e.what());
+				REX::WARN("STQC: Signage scan interrupted: {}", e.what());
 			}
 		}
 
@@ -3578,7 +3645,7 @@ namespace STQC
 			std::error_code ec;
 			if (GetModuleHandleW(L"VCOCore.dll") ||
 			    std::filesystem::is_regular_file(ModulePath().parent_path() / L"Data\\SFSE\\Plugins\\VCOCore.dll", ec)) {
-				REX::INFO("STQC: VCOCore detected; skipping live signage hook to preserve tattoo materials (BA2 signage index still active).");
+				REX::INFO("STQC: VCOCore detected; using BA2 and loose DDS signage indexing to preserve tattoo materials.");
 				return false;
 			}
 
@@ -3595,7 +3662,7 @@ namespace STQC
 
 			const auto addr = a_base + kRvaBSResIdGen;
 			if (!VerifyBytes(addr, kExpPrologue)) {
-				REX::WARN("STQC: Starfield.exe signature mismatch for BSResource::ID::GenerateFromPath — loose-file signage detection skipped (BA2 index still active).");
+				REX::WARN("STQC: BSResource::ID::GenerateFromPath signature mismatch; using BA2 and loose DDS signage indexing.");
 				return false;
 			}
 
@@ -4490,7 +4557,7 @@ namespace STQC
 		// Start background work at kPostDataLoad, outside Wine/Proton DLL init.
 		if (g_smartCapHooksInstalled.load(std::memory_order_acquire) &&
 		    g_degradeHooksInstalled.load(std::memory_order_acquire)) {
-			StartWorker(g_ba2Work, ScanSignage);
+			StartWorker(g_signageWork, ScanSignage);
 		}
 		EnsureDxgiAdapter();
 		(void)RefreshDlssRuntimeInfoImpl(true);
@@ -4654,7 +4721,7 @@ namespace STQC
 			std::scoped_lock lock{ g_workerMutex };
 			g_stopping.store(true, std::memory_order_release);
 			workers[0] = std::exchange(g_samplerWork, nullptr);
-			workers[1] = std::exchange(g_ba2Work, nullptr);
+			workers[1] = std::exchange(g_signageWork, nullptr);
 		}
 		for (auto* work : workers) {
 			if (work) {
@@ -4698,7 +4765,7 @@ namespace STQC
 		}
 
 		const std::uint32_t total      = ba2Count + ddsCount;
-		const std::uint32_t indexed    = g_ba2ProtectedIndexed.load(std::memory_order_relaxed) +
+		const std::uint32_t indexed    = g_scanProtectedIndexed.load(std::memory_order_relaxed) +
 		                                 g_runtimeProtectedIndexed.load(std::memory_order_relaxed);
 		const std::int32_t  tier       = g_capTier.load(std::memory_order_relaxed);
 		const bool          signage1K  = g_protectSignageOnVeryLow.load(std::memory_order_relaxed);
