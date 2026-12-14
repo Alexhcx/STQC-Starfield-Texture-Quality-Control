@@ -91,6 +91,7 @@ namespace STQC
 			p.ignoreGPUBudget         = false;
 			p.minimumFreeBudgetMB     = 128;
 			p.underBudgetThresholdMB  = 512;
+			p.upgradeTargetPercent    = 0.65f;
 			break;
 
 		case 1:  // Very Low (512px Smart Cap / 4 GB VRAM) — caps >512px to 512px, keeps signage/kiosks at 1K
@@ -110,6 +111,7 @@ namespace STQC
 			p.ignoreGPUBudget        = false;
 			p.minimumFreeBudgetMB    = 1024;
 			p.underBudgetThresholdMB = 1536;
+			p.upgradeTargetPercent   = 0.72f;
 			break;
 
 		case 2:  // Low (1K Smart Cap / 6-8 GB VRAM) [Default] — caps >1K to 1K, keeps <=1K native Mip 0
@@ -128,6 +130,7 @@ namespace STQC
 			p.ignoreGPUBudget        = false;
 			p.minimumFreeBudgetMB    = 768;
 			p.underBudgetThresholdMB = 1280;
+			p.upgradeTargetPercent   = 0.78f;
 			break;
 
 		case 3:  // Medium (2K Smart Cap / 8 GB VRAM) — caps ONLY 4K->2K, keeps <=2K native Mip 0
@@ -147,6 +150,7 @@ namespace STQC
 			p.ignoreGPUBudget        = false;
 			p.minimumFreeBudgetMB    = 768;
 			p.underBudgetThresholdMB = 1280;
+			p.upgradeTargetPercent   = 0.78f;
 			break;
 
 		case 4:  // High (4K Safe / 10-12 GB VRAM) — uniform 0 mip offset (full mip0 close-up)
@@ -161,6 +165,7 @@ namespace STQC
 			p.ignoreGPUBudget         = false;
 			p.minimumFreeBudgetMB     = 384;
 			p.underBudgetThresholdMB  = 896;
+			p.upgradeTargetPercent    = 0.85f;
 			break;
 
 		case 5:  // Ultra (4K+ Sharper Mid-Range / 16 GB+ Safe) — uniform -1 mip offset + 2x reach, DXGI-bounded
@@ -178,6 +183,7 @@ namespace STQC
 			p.ignoreGPUBudget         = false;
 			p.minimumFreeBudgetMB     = 384;
 			p.underBudgetThresholdMB  = 640;
+			p.upgradeTargetPercent    = 0.90f;
 			break;
 		}
 
@@ -215,6 +221,7 @@ namespace STQC
 			p.ignoreGPUBudget        = false;
 			p.minimumFreeBudgetMB    = 1024;
 			p.underBudgetThresholdMB = 1536;
+			p.upgradeTargetPercent   = 0.72f;
 			if (a_settings.textureQuality == 5) {
 				p.degradeScreenSize = { 0.10f, 0.05f, 0.025f, 0.0125f };
 			}
@@ -223,6 +230,7 @@ namespace STQC
 			p.ignoreGPUBudget        = false;
 			p.minimumFreeBudgetMB    = 768;
 			p.underBudgetThresholdMB = 1280;
+			p.upgradeTargetPercent   = 0.78f;
 			if (a_settings.textureQuality == 5) {
 				p.degradeScreenSize = { 0.10f, 0.05f, 0.025f, 0.0125f };
 			}
@@ -231,6 +239,7 @@ namespace STQC
 			p.ignoreGPUBudget        = false;
 			p.minimumFreeBudgetMB    = 384;
 			p.underBudgetThresholdMB = 768;
+			p.upgradeTargetPercent   = 0.85f;
 			if (a_settings.textureQuality == 5) {
 				p.degradeScreenSize = { 0.10f, 0.05f, 0.025f, 0.0125f };
 			}
@@ -239,6 +248,7 @@ namespace STQC
 			p.ignoreGPUBudget        = false;
 			p.minimumFreeBudgetMB    = 384;
 			p.underBudgetThresholdMB = 640;
+			p.upgradeTargetPercent   = 0.90f;
 			if (a_settings.textureQuality >= 4) {
 				p.degradeScreenSize = { 0.05f, 0.025f, 0.0125f, 0.005f };
 			}
@@ -247,10 +257,25 @@ namespace STQC
 			p.ignoreGPUBudget        = true;
 			p.minimumFreeBudgetMB    = 64;
 			p.underBudgetThresholdMB = 256;
+			p.upgradeTargetPercent   = 0.90f;
 			break;
 		case 0:
 		default:
 			break;
+		}
+
+		// Scale fTextureProcessTime:Textures (vanilla 2.0 ms QPC upload cutoff at 0x1428F7E40)
+		// proportionally to the active streaming speed so fast presets aren't throttled.
+		if (p.maxIncreasePerIterMB >= 512u) {
+			p.textureProcessTimeMs = 8.0f;
+		} else if (p.maxIncreasePerIterMB >= 256u) {
+			p.textureProcessTimeMs = 6.0f;
+		} else if (p.maxIncreasePerIterMB >= 128u) {
+			p.textureProcessTimeMs = 4.0f;
+		} else if (p.maxIncreasePerIterMB >= 64u) {
+			p.textureProcessTimeMs = 2.5f;
+		} else {
+			p.textureProcessTimeMs = 2.0f;
 		}
 
 		// 4. Mipmap Sharpness / Bias (0..4; default 2 = -0.25)
@@ -302,7 +327,7 @@ namespace STQC
 		const bool dbg = a_settings.debugLog;
 
 		std::uint32_t ok    = 0;
-		constexpr std::uint32_t total = 19;
+		constexpr std::uint32_t total = 21;
 
 		ok += WriteSetting<bool>("bEnableTextureLODStreaming:LOD"sv, p.enableLODStreaming, dbg) ? 1 : 0;
 		ok += WriteSetting<bool>("bLimitStreamer:Textures"sv, p.limitStreamer, dbg) ? 1 : 0;
@@ -321,6 +346,8 @@ namespace STQC
 
 		ok += EngineHooks::ApplyStreamingBudget(p);
 		ok += WriteSetting<std::uint32_t>("uiUnderBudgetThresholdV2:Textures"sv, p.underBudgetThresholdMB, dbg) ? 1 : 0;
+		ok += WriteSetting<float>("fTextureLODScreenSizeUpgradeTargetPercent:Textures"sv, p.upgradeTargetPercent, dbg) ? 1 : 0;
+		ok += WriteSetting<float>("fTextureProcessTime:Textures"sv, p.textureProcessTimeMs, dbg) ? 1 : 0;
 
 		ok += WriteSetting<bool>("bMipBiasEnabled:Display"sv, p.mipBiasEnabled, dbg) ? 1 : 0;
 		ok += WriteSetting<float>("fMipBiasOffset:Display"sv, p.mipBiasOffset, dbg) ? 1 : 0;
@@ -371,7 +398,7 @@ namespace STQC
 			(keepUpscalerMode == 1) ? "always:ON" : "off";
 
 		REX::INFO(
-			"STQC: Applied [{}] ({}) -> {}/{} settings | smartCap={} (tier={}, signage1K={}, fallbackOff={:+d}, warmCache={}, hooks={}), keepUpscalerInMenus={} (upscaler={}[{}], dlss={}.{}.{}, ovr={}, fg={}), purgeDlssStrat={}, menuFix={}({}ms), watchdog={}({}ms), defDeg={}, screenSize=[{:.4f}, {:.4f}, {:.4f}, {:.4f}], lodDist=[{:.1f}, {:.1f}, {:.1f}, {:.1f}], speed=+{}/-{} MB, ignoreBudget={}, free/under={}/{} MB, mipBias={:+.2f}",
+			"STQC: Applied [{}] ({}) -> {}/{} settings | smartCap={} (tier={}, signage1K={}, fallbackOff={:+d}, warmCache={}, hooks={}), keepUpscalerInMenus={} (upscaler={}[{}], dlss={}.{}.{}, ovr={}, fg={}), purgeDlssStrat={}, menuFix={}({}ms), watchdog={}({}ms), defDeg={}, screenSize=[{:.4f}, {:.4f}, {:.4f}, {:.4f}], lodDist=[{:.1f}, {:.1f}, {:.1f}, {:.1f}], speed=+{}/-{} MB (procTime={:.1f}ms), ignoreBudget={}, free/under={}/{} MB (upgTarget={:.2f}), mipBias={:+.2f}",
 			p.presetName,
 			a_reason,
 			ok,
@@ -406,9 +433,11 @@ namespace STQC
 			p.lodDegradeDistance[3],
 			p.maxIncreasePerIterMB,
 			p.minDecreasePerIterMB,
+			p.textureProcessTimeMs,
 			p.ignoreGPUBudget,
 			p.minimumFreeBudgetMB,
 			p.underBudgetThresholdMB,
+			p.upgradeTargetPercent,
 			p.mipBiasOffset);
 
 		if (dbg && EngineHooks::AreSmartCapHooksActive()) {

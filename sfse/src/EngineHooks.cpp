@@ -63,6 +63,10 @@ namespace STQC
 		constexpr std::uintptr_t kRvaOnDisplaySettingChanged = 0x0083CF60;  // 24 bytes (OnDisplaySettingChanged(RE::Setting*) — updates view FG/Upscaler + SL DLSS-G swapchain)
 		constexpr std::uintptr_t kRvaEndOfFrameTrimCtx       = 0x029116FC;  // 10 bytes (lea rcx,[rbp-11h]; call 0x1429110C0; nop)
 		constexpr std::uintptr_t kRvaEndOfFrameTrimCall      = 0x02911700;  // 5 bytes  (E8 BB F9 FF FF -> 0x1429110C0 EndOfFrame GlobalBlockTrim)
+		constexpr std::uintptr_t kRvaQueryGpuMemCtx          = 0x0291D7EE;  // 9 bytes  (mov rcx,[rcx+30h]; call 0x1429D3B40 in GPUBudgetManager::Update)
+		constexpr std::uintptr_t kRvaQueryGpuMemCall         = 0x0291D7F2;  // 5 bytes  (E8 49 63 0B 00 -> 0x1429D3B40 QueryGpuMemoryStats)
+		constexpr std::uintptr_t kRvaSmoothedBudgetLoad      = 0x029D3D2E;  // 7 bytes  (mov rcx, [0x1461FAD08] inside 0x1429D3B40)
+		constexpr std::uintptr_t kRvaSmoothedBudgetStore     = 0x029D3D7B;  // 7 bytes  (mov [0x1461FAD08], rcx inside 0x1429D3B40)
 		constexpr std::uintptr_t kRvaInvalidateRenderGraphs  = 0x029881C0;  // 16 bytes (InvalidateRenderGraphs — RenderThread)
 		constexpr std::uintptr_t kRvaSlDlssFreeCtx           = 0x029884DB;  // 18 bytes (SetDLSSLoaded -> call 0x142A6EE90 at +0x08)
 		constexpr std::uintptr_t kRvaSlDlssFreeCall          = 0x029884E3;  // 5 bytes  (E8 A8 69 0E 00 -> 0x142A6EE90)
@@ -73,6 +77,8 @@ namespace STQC
 		constexpr std::uintptr_t kRvaSlFreeImmCheck          = 0x02A6F280;  // 9 bytes  (cmp byte ptr [rdi+1C4h], 0; jnz +31h inside 0x142A6EE90)
 		constexpr std::uintptr_t kRvaCheckBudgetCore         = 0x02A47CDA;  // 7 bytes  (mov rax, [0x1461FAC30] -> RenderCore)
 		constexpr std::uintptr_t kRvaCheckBudgetPending      = 0x02A47D15;  // 25 bytes (budgetState==3 pendingEvictionBytes check)
+		constexpr std::uintptr_t kRvaCheckBudgetStaleSite    = 0x02A47D25;  // 9 bytes  (cmp rax,rcx; jbe 0x142A47E96 — skips zeroing stale budgets)
+		constexpr std::uintptr_t kRvaCheckBudgetOverBody     = 0x02A47D2E;  // 14 bytes (xor r9d,r9d; mov [r8+38C1h],1; sub rax,rcx)
 		constexpr std::uintptr_t kRvaCheckBudgetMenu         = 0x02A47EB7;  // 28 bytes (CheckBudget::Tick -> bMenuOpen at LODState+0x38C3)
 		constexpr std::uintptr_t kRvaBlockSetResidencyPrio   = 0x02AE2150;  // 16 bytes (BlockAllocator::SetResidencyPriority)
 		constexpr std::uintptr_t kRvaBlockReleaseEmptySlabs  = 0x02AE2310;  // 16 bytes (BlockAllocator::ReleaseEmptySlabs)
@@ -99,6 +105,7 @@ namespace STQC
 		constexpr std::uintptr_t kRvaPendingEvictBytes  = 0x05FC2D20;  // Global pending GPU texture eviction bytes (checked unsigned in budgetState==3)
 		constexpr std::uintptr_t kRvaTexBlockTable      = 0x061FAC28;  // Global BSStreamedTexture block table ptr
 		constexpr std::uintptr_t kRvaRenderCore         = 0x061FAC30;  // Global RenderCore ptr (+0xF8 -> VRAM budget struct)
+		constexpr std::uintptr_t kRvaSmoothedBudget     = 0x061FAD08;  // Global smoothed Local VRAM budget (10 MB/frame slew-limited in 0x1429D3B40)
 
 		constexpr std::uint32_t kMaxTrackedHandles = 131072;  // 128K handles -> 512 KB flat atomic table
 
@@ -304,6 +311,21 @@ namespace STQC
 		std::shared_mutex          g_streamerGate;
 		std::atomic<std::uint64_t> g_lastProactivePrioBoostMs{ 0 };
 		std::atomic<std::uint64_t> g_lastReservedLocalBytes{ 0 };
+
+		// v3.2 P1: Instant DXGI Budget Sync (0x14291D7F2 -> 0x1429D3B40), CheckBudget::Tick stale
+		// OverBudget fix (0x142A47D25), and Asymmetric WDDM Residency Priority (gm LOW under >=85% VRAM).
+		using QueryGpuMemStatsFn = void(__fastcall*)(void* a_devWrap, std::uint64_t* a_outStats);
+		QueryGpuMemStatsFn         g_origQueryGpuMemStats = nullptr;
+		std::uint64_t*             g_smoothedBudgetPtr    = nullptr;
+		std::atomic<std::uint64_t> g_dxgiSyncLocalUsageBytes{ 0 };
+		std::atomic<std::uint64_t> g_dxgiSyncLocalBudgetBytes{ 0 };
+		std::atomic<std::uint64_t> g_dxgiSyncSampleMs{ 0 };
+		std::atomic<std::uint64_t> g_dxgiBudgetSyncDrops{ 0 };
+		std::atomic<std::uint64_t> g_dxgiUsageSyncSpikes{ 0 };
+		alignas(8) std::uint64_t   g_checkBudgetStaleFixes{ 0 };
+		std::atomic<bool>          g_demoteColdTexturesToLow{ false };
+		std::atomic<bool>          g_lastAppliedGmDemote{ false };
+		std::atomic<std::uint64_t> g_gmResidencyChanges{ 0 };
 
 		// v3.0.3NV Post-Menu & Post-Purge DLSS-G Frame Generation Damper:
 		// Temporarily caps texture streaming burst (+34/-128 MB/iter) while DLSS-G re-initializes
@@ -1416,6 +1438,9 @@ namespace STQC
 			if (snap.localBudgetMB < 1024ULL) {
 				return snap;
 			}
+			g_dxgiSyncLocalUsageBytes.store(localInfo.CurrentUsage, std::memory_order_relaxed);
+			g_dxgiSyncLocalBudgetBytes.store(localInfo.Budget, std::memory_order_relaxed);
+			g_dxgiSyncSampleMs.store(NowMs(), std::memory_order_release);
 			snap.localPct = (snap.localUsageMB * 100ULL) / snap.localBudgetMB;
 
 			DXGI_QUERY_VIDEO_MEMORY_INFO nonLocalInfo{};
@@ -1875,6 +1900,186 @@ namespace STQC
 			}
 		}
 
+		// v3.2 P1: Asymmetric WDDM Residency Priority for GlobalGpuMemoryManager (gm) DEFAULT slabs.
+		// RenderGraph & Streamline slabs stay HIGH (0xA0010000). Under >=85% VRAM pressure (or
+		// Panic / OverBudget), cold texture/mesh slabs in devWrap+0x430 (+0x38..+0xA0) are demoted
+		// to LOW (0x50000000) so Windows VidMm always pages cold textures before Render Targets or
+		// DLSS/FG buffers. When pressure clears (<=76%), previously demoted LOW slabs restore to
+		// NORMAL (0x78000000). Zero kernel syscalls when slabs already match the target state.
+		void UpdateAsymmetricGmResidencySEH(bool a_demoteToLow, std::uint32_t& a_outChanged) noexcept
+		{
+			a_outChanged = 0;
+			if (!g_renderCorePtr) {
+				return;
+			}
+
+			constexpr std::uint32_t  kPrioLow  = static_cast<std::uint32_t>(D3D12_RESIDENCY_PRIORITY_LOW);
+			constexpr std::uint32_t  kPrioNorm = static_cast<std::uint32_t>(D3D12_RESIDENCY_PRIORITY_NORMAL);
+			const std::uint32_t      target    = a_demoteToLow ? kPrioLow : kPrioNorm;
+			const D3D12_RESIDENCY_PRIORITY targetEnum =
+				a_demoteToLow ? D3D12_RESIDENCY_PRIORITY_LOW : D3D12_RESIDENCY_PRIORITY_NORMAL;
+
+			ID3D12Device1*           dev1      = nullptr;
+			ID3D12Pageable*          heaps[512]{};
+			D3D12_RESIDENCY_PRIORITY vals[512]{};
+			std::uint32_t            count     = 0;
+
+			__try {
+				const auto* renderCore = *g_renderCorePtr;
+				if (!renderCore) {
+					return;
+				}
+				auto* devWrap = *reinterpret_cast<std::uint8_t* const*>(renderCore + 0x30);
+				if (!devWrap) {
+					return;
+				}
+				const auto* gpuMgr = *reinterpret_cast<const std::uint8_t* const*>(devWrap + 0x430);
+				if (!gpuMgr) {
+					return;
+				}
+
+				for (std::size_t off = 0x38; off <= 0xA0 && count < 512u; off += 8) {
+					auto* blk = *reinterpret_cast<std::uint8_t* const*>(gpuMgr + off);
+					if (!blk || *reinterpret_cast<const std::uint32_t*>(blk + 0x20) != 1u) {
+						continue;  // Only D3D12_HEAP_TYPE_DEFAULT (LOCAL VRAM)
+					}
+					StarfieldSpinlock lock{};
+					__try {
+						if (blk[0xCA] != 0) {
+							if (!g_spinlockAcquire) {
+								continue;
+							}
+							lock.Lock(blk + 0x50);
+						}
+						auto*       begin = *reinterpret_cast<std::uint8_t**>(blk + 0x00);
+						const auto* end   = *reinterpret_cast<const std::uint8_t* const*>(blk + 0x08);
+						if (begin && end > begin) {
+							const auto slabCount = static_cast<std::size_t>(end - begin) / 0x20u;
+							if (slabCount <= 2048u) {
+								for (std::size_t i = 0; i < slabCount && count < 512u; ++i) {
+									auto*       slab     = begin + i * 0x20u;
+									const auto* d3dAlloc = *reinterpret_cast<const std::uint8_t* const*>(slab + 0x08);
+									if (!d3dAlloc) {
+										continue;
+									}
+									auto*               prioPtr = reinterpret_cast<std::uint32_t*>(slab + 0x18);
+									const std::uint32_t curPrio = *prioPtr;
+									// When demoting: touch any slab != LOW.
+									// When restoring: only touch slabs previously demoted to LOW
+									// so healthy gameplay makes zero syscalls on vanilla slabs.
+									const bool needsChange = a_demoteToLow ? (curPrio != kPrioLow) : (curPrio == kPrioLow);
+									if (!needsChange) {
+										continue;
+									}
+
+									const std::uint32_t kind = *reinterpret_cast<const std::uint32_t*>(d3dAlloc + 0x4C) & 3u;
+									IUnknown*           raw  = nullptr;
+									if (kind == 1u) {
+										const auto* block = *reinterpret_cast<const std::uint8_t* const*>(d3dAlloc + 0x30);
+										if (block) {
+											raw = *reinterpret_cast<IUnknown* const*>(block + 0x38);
+										}
+									} else if (kind == 2u) {
+										raw = *reinterpret_cast<IUnknown* const*>(d3dAlloc + 0x40);
+									}
+									if (!raw) {
+										continue;
+									}
+
+									ID3D12Pageable* verified = nullptr;
+									if (FAILED(raw->QueryInterface(__uuidof(ID3D12Pageable), reinterpret_cast<void**>(&verified))) || !verified) {
+										continue;
+									}
+
+									bool dup = false;
+									for (std::uint32_t k = 0; k < count; ++k) {
+										if (heaps[k] == verified) {
+											dup = true;
+											break;
+										}
+									}
+									if (!dup && count < 512u) {
+										heaps[count] = verified;
+										vals[count]  = targetEnum;
+										++count;
+										*prioPtr = target;
+									} else {
+										verified->Release();
+										if (dup) {
+											*prioPtr = target;
+										}
+									}
+								}
+							}
+						}
+						lock.Unlock();
+					} __except (EXCEPTION_EXECUTE_HANDLER) {
+						lock.Unlock();
+					}
+				}
+
+				if (count > 0) {
+					auto* rawDev = *reinterpret_cast<IUnknown* const*>(devWrap + 0x418);
+					if (rawDev && SUCCEEDED(rawDev->QueryInterface(__uuidof(ID3D12Device1), reinterpret_cast<void**>(&dev1))) && dev1) {
+						if (SUCCEEDED(dev1->SetResidencyPriority(count, heaps, vals))) {
+							a_outChanged = count;
+						}
+					}
+				}
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+			}
+
+			for (std::uint32_t i = 0; i < count; ++i) {
+				if (heaps[i]) {
+					heaps[i]->Release();
+				}
+			}
+			if (dev1) {
+				dev1->Release();
+			}
+		}
+
+		// v3.2 P1: Instant DXGI Budget Sync (hooks 0x14291D7F2 -> 0x1429D3B40 in GPUBudgetManager::Update).
+		// Eliminates two native blind spots in 0x1429D3B40:
+		//  1. 10 MB/frame slew-rate limit on DAT_1461FAD08 (50-60 frame lag on sudden budget drops).
+		//  2. 30-allocation D3D12MA cache blind spot for external VRAM spikes (DLSS-G / Streamline / DWM).
+		void __fastcall Hook_QueryGpuMemoryStats(void* a_devWrap, std::uint64_t* a_outStats) noexcept
+		{
+			if (!g_origQueryGpuMemStats) {
+				return;
+			}
+			g_origQueryGpuMemStats(a_devWrap, a_outStats);
+
+			if (!a_outStats || !g_dxgiReady.load(std::memory_order_acquire)) {
+				return;
+			}
+			const auto sampleMs = g_dxgiSyncSampleMs.load(std::memory_order_acquire);
+			if (sampleMs == 0 || (NowMs() - sampleMs) > 2000ULL) {
+				return;
+			}
+			const auto realBudget = g_dxgiSyncLocalBudgetBytes.load(std::memory_order_relaxed);
+			const auto realUsage  = g_dxgiSyncLocalUsageBytes.load(std::memory_order_relaxed);
+			if (realBudget < 512ULL * 1024ULL * 1024ULL) {
+				return;
+			}
+
+			constexpr std::uint64_t kSyncThresholdBytes = 64ULL * 1024ULL * 1024ULL;
+			// Snap smoothed Local Budget downward immediately when real DXGI Budget drops >= 64 MB
+			// (upward recovery remains smoothly damped by the engine's 10 MB/frame slew-rate).
+			if (a_outStats[6] >= realBudget + kSyncThresholdBytes) {
+				a_outStats[6] = realBudget;
+				if (g_smoothedBudgetPtr) {
+					*g_smoothedBudgetPtr = realBudget;
+				}
+				g_dxgiBudgetSyncDrops.fetch_add(1u, std::memory_order_relaxed);
+			}
+			// Surface external Local VRAM usage spikes >= 64 MB without waiting for 30 D3D12MA allocs.
+			if (realUsage >= a_outStats[1] + kSyncThresholdBytes) {
+				a_outStats[1] = realUsage;
+				g_dxgiUsageSyncSpikes.fetch_add(1u, std::memory_order_relaxed);
+			}
+		}
+
 		void ExecuteRenderThreadDeepPurgeSEH(RtPurgeStats& a_out) noexcept
 		{
 			a_out = RtPurgeStats{};
@@ -2017,7 +2222,9 @@ namespace STQC
 							DrainBlockAllocatorEmptySlabsSEH(blk, devWrap);
 							CollectBlockAllocatorHeapsSEH(
 								blk,
-								D3D12_RESIDENCY_PRIORITY_NORMAL,
+								g_demoteColdTexturesToLow.load(std::memory_order_acquire)
+									? D3D12_RESIDENCY_PRIORITY_LOW
+									: D3D12_RESIDENCY_PRIORITY_NORMAL,
 								prioHeaps,
 								prioVals,
 								prioCount,
@@ -2190,19 +2397,36 @@ namespace STQC
 				return;
 			}
 
-			// Proactive WDDM residency protection: every 5s during gameplay, ensure any newly
-			// allocated RenderGraph & Streamline slabs carry D3D12_RESIDENCY_PRIORITY_HIGH so
-			// Windows VidMm never demotes hot per-frame render targets or upscaler buffers first.
+			// Proactive WDDM residency protection: every 5s during gameplay (or immediately on
+			// pressure transitions), keep RenderGraph & Streamline slabs HIGH and apply asymmetric
+			// LOW/NORMAL priority to cold GlobalGpuMemoryManager texture/mesh slabs.
 			if (!g_isLoadingMenuOpen.load(std::memory_order_acquire) &&
 			    !g_isMainMenuOpen.load(std::memory_order_acquire) &&
 			    g_maxSeenHandle.load(std::memory_order_relaxed) >= 128u) {
-				const auto now  = NowMs();
-				const auto last = g_lastProactivePrioBoostMs.load(std::memory_order_relaxed);
-				if (last == 0 || (now - last) >= 5000ULL) {
-					g_lastProactivePrioBoostMs.store(now, std::memory_order_relaxed);
-					BoostHotSlabsResidencySEH();
+				const auto now        = NowMs();
+				const auto last       = g_lastProactivePrioBoostMs.load(std::memory_order_relaxed);
+				const bool wantDemote = g_demoteColdTexturesToLow.load(std::memory_order_acquire);
+				const bool stateFlip  = (wantDemote != g_lastAppliedGmDemote.load(std::memory_order_relaxed));
+				const bool periodic   = (last == 0 || (now - last) >= 5000ULL);
+				if (stateFlip || periodic) {
+					if (periodic) {
+						g_lastProactivePrioBoostMs.store(now, std::memory_order_relaxed);
+						BoostHotSlabsResidencySEH();
+					}
+					std::uint32_t gmChanged = 0;
+					UpdateAsymmetricGmResidencySEH(wantDemote, gmChanged);
+					g_lastAppliedGmDemote.store(wantDemote, std::memory_order_relaxed);
+					if (gmChanged > 0) {
+						g_gmResidencyChanges.fetch_add(1u, std::memory_order_relaxed);
+						if (stateFlip && g_vramWatchdogDebugLog.load(std::memory_order_relaxed)) {
+							REX::DEBUG(
+								"STQC: Asymmetric WDDM residency -> gm={} ({} slabs updated).",
+								wantDemote ? "LOW" : "NORMAL",
+								gmChanged);
+						}
+					}
 					static std::uint64_t lastSample = 0;
-					if (g_vramWatchdogDebugLog.load(std::memory_order_relaxed) &&
+					if (periodic && g_vramWatchdogDebugLog.load(std::memory_order_relaxed) &&
 					    (lastSample == 0 || now - lastSample >= 30000ULL)) {
 						GpuPoolTelemetry sample{};
 						ReadGpuPoolTelemetrySEH(sample);
@@ -2788,6 +3012,11 @@ namespace STQC
 				const bool          nowYielding   = (pct >= yieldEnterPct);
 				g_menuDecayYielding.store(nowYielding, std::memory_order_release);
 				const bool purgeActive = g_purgeActive.load(std::memory_order_acquire);
+				if (pct >= 85ULL || engState == 3) {
+					g_demoteColdTexturesToLow.store(true, std::memory_order_release);
+				} else if (pct <= 76ULL && engState != 3) {
+					g_demoteColdTexturesToLow.store(false, std::memory_order_release);
+				}
 				RefreshDecayGateLocked();
 				UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, 0, purgeActive);
 				return;
@@ -2928,6 +3157,11 @@ namespace STQC
 				}
 			}
 			const bool purgeActive = g_purgeActive.load(std::memory_order_acquire);
+			if (pct >= 85ULL || currentBoost > 0 || engState == 3) {
+				g_demoteColdTexturesToLow.store(true, std::memory_order_release);
+			} else if (pct <= 76ULL && currentBoost == 0 && engState != 3) {
+				g_demoteColdTexturesToLow.store(false, std::memory_order_release);
+			}
 			RefreshDecayGateLocked();
 			UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, currentBoost, purgeActive);
 		}
@@ -4343,6 +4577,98 @@ namespace STQC
 				"STQC: Bound v2.1.2 EvictionGuard (pendingEvict @ 0x{:X}, renderCore @ 0x{:X}).",
 				a_base + kRvaPendingEvictBytes,
 				a_base + kRvaRenderCore);
+
+			// v3.2 P1: Fix CheckBudget::Tick (0x142A47D25) stale OverBudget bug.
+			// When budgetState == 3 and overflow <= pendingEvict, vanilla JBE jumps directly to
+			// 0x142A47E96 without zeroing stale texUpgradeBudget (+0x38A8), decreaseBudget (+0x38B8),
+			// or setting isOverBudget (+0x38C1 = 1). Clamping RAX = RCX when RAX <= RCX lets the
+			// existing block at 0x142A47D2E execute cleanly with decreaseBudget = 0.
+			static constexpr std::uint8_t kExpOverBody[] = {
+				0x45, 0x33, 0xC9,                                // xor r9d, r9d
+				0x41, 0xC6, 0x80, 0xC1, 0x38, 0x00, 0x00, 0x01,  // mov byte ptr [r8+38C1h], 1
+				0x48, 0x2B, 0xC1                                 // sub rax, rcx
+			};
+			static_assert(kRvaCheckBudgetStaleSite == kRvaCheckBudgetPending + 16);
+			static_assert(kRvaCheckBudgetOverBody == kRvaCheckBudgetStaleSite + 9);
+
+			const auto addrStaleSite = a_base + kRvaCheckBudgetStaleSite;
+			const auto addrOverBody  = a_base + kRvaCheckBudgetOverBody;
+			if (VerifyBytes(addrOverBody, kExpOverBody)) {
+				CodeBuf stub;
+				stub.emit({ 0x48, 0x3B, 0xC1 });                          // cmp rax, rcx
+				const auto jaContinuePos = stub.emitRel8Branch(0x77);     // ja lblContinue
+				stub.emit({ 0x48, 0x89, 0xC8 });                          // mov rax, rcx (overflow - pendingEvict = 0)
+				stub.emit({ 0x49, 0xB9 });                                // movabs r9, &g_checkBudgetStaleFixes (r9 dead at 0x142A47D2E)
+				stub.emitU64(reinterpret_cast<std::uint64_t>(&g_checkBudgetStaleFixes));
+				stub.emit({ 0xF0, 0x49, 0xFF, 0x01 });                    // lock inc qword ptr [r9]
+				const auto lblContinue = stub.bytes.size();
+				stub.emit({ 0xE9 });                                      // jmp rel32 -> 0x142A47D2E
+				const auto jmpDispPos = stub.bytes.size();
+				stub.emitI32(0);
+
+				if (stub.patchRel8(jaContinuePos, lblContinue)) {
+					if (auto* mem = REL::GetTrampoline().allocate(stub.bytes.size())) {
+						const auto pStub = reinterpret_cast<std::uintptr_t>(mem);
+						const auto rel   = static_cast<std::intptr_t>(addrOverBody) - static_cast<std::intptr_t>(pStub + jmpDispPos + 4);
+						if (rel >= INT32_MIN && rel <= INT32_MAX) {
+							const auto rel32 = static_cast<std::int32_t>(rel);
+							std::memcpy(stub.bytes.data() + jmpDispPos, &rel32, sizeof(rel32));
+							std::memcpy(mem, stub.bytes.data(), stub.bytes.size());
+							if (WriteJmp5WithNops(addrStaleSite, 9, pStub)) {
+								REX::INFO(
+									"STQC: Installed CheckBudget::Tick stale OverBudget fix (0x{:X} -> stub 0x{:X}, {} bytes).",
+									addrStaleSite,
+									pStub,
+									stub.bytes.size());
+							}
+						}
+					}
+				}
+			}
+			return true;
+		}
+
+		bool InstallDxgiBudgetSyncHook(std::uintptr_t a_base)
+		{
+			static constexpr std::uint8_t kExpQueryCtx[] = {
+				0x48, 0x8B, 0x49, 0x30,                    // mov rcx, qword ptr [rcx+30h]
+				0xE8, 0x49, 0x63, 0x0B, 0x00               // call 0x1429D3B40
+			};
+			static constexpr std::uint8_t kExpBudgetLoad[] = {
+				0x48, 0x8B, 0x0D, 0xD3, 0x6F, 0x82, 0x03   // mov rcx, qword ptr [0x1461FAD08]
+			};
+			static constexpr std::uint8_t kExpBudgetStore[] = {
+				0x48, 0x89, 0x0D, 0x86, 0x6F, 0x82, 0x03   // mov qword ptr [0x1461FAD08], rcx
+			};
+			static_assert(kRvaQueryGpuMemCall == kRvaQueryGpuMemCtx + 4);
+			static_assert(kRvaSmoothedBudgetLoad + sizeof(kExpBudgetLoad) + 0x03826FD3 == kRvaSmoothedBudget);
+			static_assert(kRvaSmoothedBudgetStore + sizeof(kExpBudgetStore) + 0x03826F86 == kRvaSmoothedBudget);
+
+			const auto addrCtx   = a_base + kRvaQueryGpuMemCtx;
+			const auto addrCall  = a_base + kRvaQueryGpuMemCall;
+			const auto addrLoad  = a_base + kRvaSmoothedBudgetLoad;
+			const auto addrStore = a_base + kRvaSmoothedBudgetStore;
+
+			if (!VerifyBytes(addrCtx, kExpQueryCtx) ||
+			    !VerifyBytes(addrLoad, kExpBudgetLoad) ||
+			    !VerifyBytes(addrStore, kExpBudgetStore)) {
+				REX::WARN("STQC: Starfield.exe signature mismatch for Instant DXGI Budget Sync — skipping.");
+				return false;
+			}
+
+			g_smoothedBudgetPtr    = reinterpret_cast<std::uint64_t*>(a_base + kRvaSmoothedBudget);
+			g_origQueryGpuMemStats = OriginalTarget<QueryGpuMemStatsFn>(addrCall);
+			const auto origTarget  = REL::GetTrampoline().write_call<5>(addrCall, &Hook_QueryGpuMemoryStats);
+			if (!origTarget) {
+				REX::ERROR("STQC: Failed to install Instant DXGI Budget Sync CALL5 hook at 0x{:X}.", addrCall);
+				return false;
+			}
+
+			REX::INFO(
+				"STQC: Installed Instant DXGI Budget Sync hook (call @ 0x{:X} -> orig 0x{:X}, smoothedBudget @ 0x{:X}).",
+				addrCall,
+				origTarget,
+				a_base + kRvaSmoothedBudget);
 			return true;
 		}
 
@@ -5106,6 +5432,7 @@ namespace STQC
 		const bool decayOk = InstallMenuDecayFixHook(base);
 		const bool menuOk  = InstallMenuLagFixHook(base);
 		(void)BindPendingEvictGuard(base);
+		(void)InstallDxgiBudgetSyncHook(base);
 		(void)BindDisplaySettingCallback(base);
 		const bool rtPurgeOk = InstallRenderThreadPurgeHook(base);
 
@@ -5362,8 +5689,12 @@ namespace STQC
 			(warmDeg == 1) ? "Mip1" :
 			(warmDeg == 2) ? "Mip2" : "Off";
 
+		const auto staleFixes = static_cast<std::uint64_t>(
+			_InterlockedCompareExchange64(reinterpret_cast<volatile long long*>(&g_checkBudgetStaleFixes), 0, 0));
+		const char* gmPrioLabel = g_lastAppliedGmDemote.load(std::memory_order_relaxed) ? "LOW" : "NORM";
+
 		REX::INFO(
-			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | RAM ws={}MB priv={}MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebal=(blk={},clamp={}) | slSyncFree={}",
+			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | RAM ws={}MB priv={}MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebal=(blk={},clamp={}) | slSyncFree={} | dxgiSync=(b={},u={}) staleFix={} gmPrio={}({})",
 			Version::DISPLAY,
 			a_reason,
 			total,
@@ -5411,7 +5742,12 @@ namespace STQC
 			ReadMenuDecayPreservedCount(),
 			g_swapRebalanceBlocked.load(std::memory_order_relaxed),
 			g_swapRebalanceClamped.load(std::memory_order_relaxed),
-			g_slSyncFreeCount.load(std::memory_order_relaxed));
+			g_slSyncFreeCount.load(std::memory_order_relaxed),
+			g_dxgiBudgetSyncDrops.load(std::memory_order_relaxed),
+			g_dxgiUsageSyncSpikes.load(std::memory_order_relaxed),
+			staleFixes,
+			gmPrioLabel,
+			g_gmResidencyChanges.load(std::memory_order_relaxed));
 	}
 
 	bool EngineHooks::AreDegradeHooksActive() noexcept

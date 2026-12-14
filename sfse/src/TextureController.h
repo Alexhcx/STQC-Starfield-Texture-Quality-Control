@@ -43,6 +43,8 @@ namespace STQC
 		bool          ignoreGPUBudget{ false };
 		std::uint32_t minimumFreeBudgetMB{ 768 };
 		std::uint32_t underBudgetThresholdMB{ 1280 };
+		float         upgradeTargetPercent{ 0.78f };     // fTextureLODScreenSizeUpgradeTargetPercent:Textures (vanilla 0.65)
+		float         textureProcessTimeMs{ 2.5f };      // fTextureProcessTime:Textures (vanilla 2.0 ms QPC upload cutoff)
 
 		bool  mipBiasEnabled{ true };
 		float mipBiasOffset{ -0.25f };

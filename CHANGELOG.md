@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Core Engine Sync (P1)
+
+- **Instant DXGI Budget Sync (`0x14291D7F2` -> `0x1429D3B40`):** Eliminated two native VRAM budget blind spots in `GPUBudgetManager::Update` — Starfield's 10 MB/frame slew-rate cap on `0x1461FAD08` (50–60 frames of lag after sudden DXGI budget drops) and D3D12MA's 30-allocation refresh delay for external VRAM spikes (DLSS-G, Streamline, DWM). Downward budget drops and external usage spikes (`>= 64 MB`) now sync immediately into the engine's budget state while upward recovery remains smoothly damped.
+- **Fixed `CheckBudget::Tick` (`0x142A47D25`) stale OverBudget state:** When `budgetState == 3` and `overflow <= pendingEvictionBytes`, Starfield previously skipped zeroing `texUpgradeBudget`, `totalUpgradeBudget`, `decreaseBudget`, and `isOverBudget`, carrying stale upgrade/eviction budgets from the previous tick. STQC now clamps `overflow = pendingEvict` so the OverBudget branch clears stale budgets cleanly with `decreaseBudget = 0`.
+- **Swap Mode Cliff & Upload Cutoff tuning:** Scaled `fTextureLODScreenSizeUpgradeTargetPercent:Textures` per VRAM policy (`0.72` Conservative, `0.78` Safe 8 GB, `0.85` Aggressive 10–12 GB, `0.90` High VRAM 16–24 GB vs vanilla `0.65`) to avoid prematurely falling into 1-texture-per-cycle Swap Mode, and scaled `fTextureProcessTime:Textures` (`2.0–8.0 ms` vs vanilla `2.0 ms`) with streaming speed so fast presets aren't throttled by the hidden QPC upload cutoff.
+- **Asymmetric WDDM Residency Priority:** RenderGraph and Streamline slabs remain `D3D12_RESIDENCY_PRIORITY_HIGH`, while cold `GlobalGpuMemoryManager` (`gm`) texture/mesh slabs automatically demote to `D3D12_RESIDENCY_PRIORITY_LOW` under `>= 85%` VRAM pressure (restoring to `NORMAL` at `<= 76%` with zero steady-state syscalls), ensuring Windows VidMm always pages cold textures before render targets or Frame Generation buffers.
+
 ### Swap-Mode Rebalancer, WDDM Residency & Memory Posturing fixes
 
 - Made Starfield's Swap-Mode close-up texture rebalancer (`0x142A48FE0`) SmartCap-aware and gated it during Watchdog panic / Emergency Purge. Previously, the rebalancer ignored `DegradeLevel_Calc1/2/3`, letting capped 4K textures steal swap slots and jump back to Mip 0 while degrading close-up 1K/signage textures. STQC now evaluates candidate excess above each texture's SmartCap/preset floor (`0x142A4916A`) and clamps the upgrade target mip (`0x142A49338`) to that floor, so kiosks, consoles, flags, and close-up world textures still upgrade freely in Swap Mode (`engState=2`) without ever overshooting SmartCap or thrashing against `Calc3`.
