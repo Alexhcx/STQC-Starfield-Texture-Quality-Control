@@ -79,6 +79,10 @@ namespace STQC
 		constexpr std::uintptr_t kRvaCalc2EarlyBreak    = 0x02A48AD3;  // 5 bytes  (41 3B CC 7D 3D: cmp ecx, r12d; jge break)
 		constexpr std::uintptr_t kRvaCalc3Clamp         = 0x02A48D82;  // 24 bytes (DegradeLevel_Calc3)
 		constexpr std::uintptr_t kRvaSwapRebalanceFn    = 0x02A48FE0;  // 24 bytes (Swap-mode close-up texture rebalancer prologue)
+		constexpr std::uintptr_t kRvaSwapRebalSelectCtx = 0x02A49162;  // 26 bytes (mov rax,[rbp+60h] + candidate/donor comparison at +0x08)
+		constexpr std::uintptr_t kRvaSwapRebalSelect    = 0x02A4916A;  // 18 bytes (Spot 1: cmp r11b,r9b; jz; cmp r11b,sil; jae)
+		constexpr std::uintptr_t kRvaSwapRebalTargetCtx = 0x02A4932A;  // 24 bytes (load winner curDeg into cl + xor bl,bl; test cl,cl; jz at +0x0E)
+		constexpr std::uintptr_t kRvaSwapRebalTarget    = 0x02A49338;  // 10 bytes (Spot 2: xor bl,bl; test cl,cl; jz 0x142A49571)
 		constexpr std::uintptr_t kRvaSwapRebalanceSite  = 0x02A4959F;  // 34 bytes (0x142A49590 SwapMode/decreaseBudget check + call)
 		constexpr std::uintptr_t kRvaSwapRebalanceCall  = 0x02A495BC;  // 5 bytes  (E8 1F FA FF FF -> 0x142A48FE0)
 		constexpr std::uintptr_t kRvaTickThunk          = 0x02A4C250;  // 9 bytes  (add rcx, 10h; jmp 0x142A4BAE0)
@@ -208,11 +212,12 @@ namespace STQC
 		std::atomic<bool>          g_watchdogSuspendedIgnoreBudget{ false };
 		bool                       g_restoreMemoryPosturing{ false };  // g_purgeMutex; restore only if STQC disabled it
 
-		// Swap-Mode Rebalancer guard (0x142A495BC -> 0x142A48FE0)
+		// Swap-Mode Rebalancer SmartCap integration + Panic/Purge guard (0x142A495BC -> 0x142A48FE0)
 		using SwapModeRebalanceFn = void(__fastcall*)(void* a_self, void* a_lodState);
 		SwapModeRebalanceFn        g_origSwapModeRebalance = nullptr;
 		std::atomic<bool>          g_swapRebalanceHookInstalled{ false };
 		std::atomic<std::uint64_t> g_swapRebalanceBlocked{ 0 };
+		std::atomic<std::uint64_t> g_swapRebalanceClamped{ 0 };
 
 		// v3.0.1NV Emergency GPU/VRAM/RenderGraph/Upscaler Purge state machine (hotkey + auto-lockup)
 		enum class PurgeStage : std::uint8_t
@@ -1013,6 +1018,40 @@ namespace STQC
 			// Uniform offset mode (Vanilla/High/Ultra, SmartCap disabled, or handle not yet seen)
 			desired += g_userDegradeOffset.load(std::memory_order_relaxed) + panic;
 			return static_cast<std::uint32_t>(std::clamp(desired, 0, maxDeg));
+		}
+
+		// SmartCap-aware Swap-Mode Rebalancer helpers (called by surgical stubs in 0x142A48FE0):
+		//  - Spot 1 (0x142A4916A): evaluates excess degrade above this texture's SmartCap/preset
+		//    close-up floor (`minDeg = ComputeSmartDegrade(handle, 0, maxDeg)`), so already-capped
+		//    4K textures (`curDeg <= minDeg`, excess == 0) never steal the swap slot from blurry
+		//    close-up 1K/signage/world textures. Also gates donor-pair lock (`foundPair = 1`) on
+		//    actual donor eligibility (`curDeg < maxDeg && curDeg < 2 && maxDeg >= 2`), matching
+		//    0x142A492A0. Returns bits 0..7 = excess, bit 8 (0x100) = canDonate.
+		std::uint32_t __fastcall ComputeSwapRebalanceCandidate(
+			std::uint32_t a_handle,
+			std::uint32_t a_curDeg,
+			std::uint32_t a_maxDeg) noexcept
+		{
+			const std::uint32_t curDeg    = a_curDeg & 0xFFu;
+			const std::uint32_t maxDeg    = a_maxDeg & 0xFFu;
+			const std::uint32_t minDeg    = ComputeSmartDegrade(a_handle, 0u, maxDeg);
+			const std::uint32_t excess    = (curDeg > minDeg) ? (curDeg - minDeg) : 0u;
+			const std::uint32_t canDonate = (curDeg < maxDeg && curDeg < 2u && maxDeg >= 2u) ? 0x100u : 0u;
+			return (excess & 0xFFu) | canDonate;
+		}
+
+		//  - Spot 2 (0x142A49338): replaces `xor bl, bl` (hardcoded Mip 0 upgrade target) with the
+		//    winner's SmartCap/preset close-up floor `minDeg`, so close-up 1K/signage textures
+		//    upgrade freely to Mip 0 in Swap Mode while capped 4K textures never overshoot their cap.
+		std::uint32_t __fastcall ComputeSwapRebalanceMinDeg(
+			std::uint32_t a_handle,
+			std::uint32_t a_maxDeg) noexcept
+		{
+			const std::uint32_t minDeg = ComputeSmartDegrade(a_handle, 0u, a_maxDeg & 0xFFu);
+			if (minDeg > 0u) {
+				g_swapRebalanceClamped.fetch_add(1u, std::memory_order_relaxed);
+			}
+			return minDeg;
 		}
 
 		// -------------------------------------------------------------------------
@@ -2177,19 +2216,14 @@ namespace STQC
 
 		void __fastcall Hook_SwapModeRebalance(void* a_self, void* a_lodState)
 		{
-			const auto tier       = g_capTier.load(std::memory_order_relaxed);
-			const bool smartCapOn = g_smartCapEnabled.load(std::memory_order_relaxed) && tier >= 0 && tier <= 2;
-			const auto userOffset = g_userDegradeOffset.load(std::memory_order_relaxed);
-			const auto relief     = g_panicBoost.load(std::memory_order_relaxed) +
-			                        g_purgeBoost.load(std::memory_order_relaxed);
+			const auto relief = g_panicBoost.load(std::memory_order_relaxed) +
+			                    g_purgeBoost.load(std::memory_order_relaxed);
 
-			// Starfield's Swap-Mode Rebalancer (0x142A48FE0) inspects raw currentDegrade/maxDegrade
-			// without calling DegradeLevel_Calc1/2/3. Under SmartCap, positive degrade offsets,
-			// Watchdog panic, or Emergency Purge, it degrades close-up 1K/Signage textures to mip 2
-			// while upgrading capped 4K textures back to Mip 0 (ping-pong thrashing against Calc3).
-			// Skipping it leaves decreaseBudget intact so 0x142A49590 transitions directly into
-			// DegradeTextures (which obeys Calc3).
-			if (smartCapOn || userOffset > 0 || relief > 0) {
+			// Only suppress Swap-Mode Rebalance while Watchdog panic or Emergency Purge is actively
+			// evacuating VRAM. During normal Swap Mode (engState=2), 0x142A48FE0 runs with our
+			// SmartCap-aware Spot 1 & Spot 2 hooks so close-up kiosks/consoles/flags upgrade freely
+			// without ever promoting capped 4K textures above their SmartCap floor.
+			if (relief > 0) {
 				g_swapRebalanceBlocked.fetch_add(1u, std::memory_order_relaxed);
 				return;
 			}
@@ -4344,7 +4378,11 @@ namespace STQC
 
 		bool InstallSwapRebalanceHook(std::uintptr_t a_base)
 		{
-			// Verify Swap-Mode Rebalancer call site in 0x142A49590 (+0x0F..+0x30) and callee prologue (0x142A48FE0).
+			// Verify all 4 Swap-Mode Rebalancer sites BEFORE touching any memory:
+			//  1. Call site in 0x142A49590 (+0x0F..+0x30) — Panic/Purge gate
+			//  2. Callee prologue at 0x142A48FE0 — confirms RSP = 0 mod 16 frame layout
+			//  3. Spot 1 (0x142A49162..0x142A4917B) — candidate selection & donor-pair lock
+			//  4. Spot 2 (0x142A4932A..0x142A49341) — upgrade target mip floor (BL)
 			static constexpr std::uint8_t kExpCallSite[] = {
 				0x41, 0x80, 0xB8, 0x9C, 0x38, 0x00, 0x00, 0x00,  // cmp byte ptr [r8+389Ch], 0
 				0x49, 0x8B, 0xF9,                                // mov rdi, r9
@@ -4362,25 +4400,196 @@ namespace STQC
 				0x48, 0x8B, 0xEC,                                // mov rbp, rsp
 				0x48, 0x83, 0xEC, 0x78                           // sub rsp, 78h
 			};
+			static constexpr std::uint8_t kExpSelectCtx[] = {
+				0x48, 0x8B, 0x45, 0x60,                          // mov rax, qword ptr [rbp+60h] (puVar9 -> *handle)
+				0x49, 0x89, 0x42, 0x0C,                          // mov qword ptr [r10+0Ch], rax
+				// Spot 1 patch site (+0x08, 18 bytes):
+				0x45, 0x3A, 0xD9,                                // cmp r11b, r9b
+				0x0F, 0x84, 0xE7, 0x01, 0x00, 0x00,              // jz  0x142A4935A
+				0x44, 0x3A, 0xDE,                                // cmp r11b, sil
+				0x0F, 0x83, 0xDE, 0x01, 0x00, 0x00               // jae 0x142A4935A
+			};
+			static constexpr std::uint8_t kExpTargetCtx[] = {
+				0x48, 0x8B, 0x4D, 0x48,                          // mov rcx, qword ptr [rbp+48h] (winnerIdx)
+				0x48, 0x8D, 0x04, 0x89,                          // lea rax, [rcx+rcx*4]
+				0x41, 0x0F, 0xB6, 0x4C, 0xC6, 0x02,              // movzx ecx, byte ptr [r14+rax*8+2] (winnerCurDeg)
+				// Spot 2 patch site (+0x0E, 10 bytes):
+				0x32, 0xDB,                                      // xor bl, bl
+				0x84, 0xC9,                                      // test cl, cl
+				0x0F, 0x84, 0x2F, 0x02, 0x00, 0x00               // jz  0x142A49571
+			};
 			static_assert(kRvaSwapRebalanceCall == kRvaSwapRebalanceSite + sizeof(kExpCallSite) - 5);
+			static_assert(kRvaSwapRebalSelect == kRvaSwapRebalSelectCtx + 8);
+			static_assert(kRvaSwapRebalTarget == kRvaSwapRebalTargetCtx + 14);
+			constexpr std::size_t kSelectPatchLen = sizeof(kExpSelectCtx) - 8;   // 18 bytes
+			constexpr std::size_t kTargetPatchLen = sizeof(kExpTargetCtx) - 14;  // 10 bytes
 
 			const auto addrSite   = a_base + kRvaSwapRebalanceSite;
 			const auto addrCall   = a_base + kRvaSwapRebalanceCall;
 			const auto addrCallee = a_base + kRvaSwapRebalanceFn;
+			const auto addrSelCtx = a_base + kRvaSwapRebalSelectCtx;
+			const auto addrSelect = a_base + kRvaSwapRebalSelect;
+			const auto addrTgtCtx = a_base + kRvaSwapRebalTargetCtx;
+			const auto addrTarget = a_base + kRvaSwapRebalTarget;
 
-			if (!VerifyBytes(addrSite, kExpCallSite) || !VerifyBytes(addrCallee, kExpCallee)) {
-				REX::WARN("STQC: Starfield.exe signature mismatch for SwapModeRebalance guard (0x{:X}) — skipping.", addrCall);
+			if (!VerifyBytes(addrSite, kExpCallSite) ||
+			    !VerifyBytes(addrCallee, kExpCallee) ||
+			    !VerifyBytes(addrSelCtx, kExpSelectCtx) ||
+			    !VerifyBytes(addrTgtCtx, kExpTargetCtx)) {
+				REX::WARN("STQC: Starfield.exe signature mismatch for SwapModeRebalance SmartCap hooks (0x{:X}) — skipping.", addrCall);
 				return false;
 			}
+
+			// --- Stub 1 (Spot 1 @ 0x142A4916A): SmartCap excess & donor eligibility ---
+			// Entry: RAX = puVar9 (*RAX = handle), R11B = curDeg, R9B = maxDeg, SIL = bestExcessSoFar, RSP = 0 mod 16.
+			const auto addrFoundPair = addrSelect + kSelectPatchLen;         // 0x142A4917C
+			const auto addrWinner    = addrFoundPair + 0x1DE;                // 0x142A4935A
+			CodeBuf stubSel;
+			stubSel.preserveVolatiles(false, false);                         // sub rsp, 60h; save xmm0..5
+			stubSel.emit({ 0x51 });                                          // push rcx
+			stubSel.emit({ 0x52 });                                          // push rdx
+			stubSel.emit({ 0x41, 0x50 });                                    // push r8
+			stubSel.emit({ 0x41, 0x51 });                                    // push r9
+			stubSel.emit({ 0x41, 0x52 });                                    // push r10 (5 pushes -> 8 mod 16)
+			stubSel.emit({ 0x48, 0x83, 0xEC, 0x28 });                        // sub rsp, 28h (shadow + align -> 0 mod 16)
+			stubSel.emit({ 0x8B, 0x08 });                                    // mov ecx, dword ptr [rax]
+			stubSel.emit({ 0x41, 0x0F, 0xB6, 0xD3 });                        // movzx edx, r11b
+			stubSel.emit({ 0x45, 0x0F, 0xB6, 0xC1 });                        // movzx r8d, r9b
+			stubSel.emit({ 0x48, 0xB8 });                                    // movabs rax, &ComputeSwapRebalanceCandidate
+			stubSel.emitU64(reinterpret_cast<std::uint64_t>(&ComputeSwapRebalanceCandidate));
+			stubSel.emit({ 0xFF, 0xD0 });                                    // call rax
+			stubSel.emit({ 0x41, 0x89, 0xC3 });                              // mov r11d, eax (r11b=excess, bit8=canDonate)
+			stubSel.emit({ 0x48, 0x83, 0xC4, 0x28 });                        // add rsp, 28h
+			stubSel.emit({ 0x41, 0x5A });                                    // pop r10
+			stubSel.emit({ 0x41, 0x59 });                                    // pop r9
+			stubSel.emit({ 0x41, 0x58 });                                    // pop r8
+			stubSel.emit({ 0x5A });                                          // pop rdx
+			stubSel.emit({ 0x59 });                                          // pop rcx
+			stubSel.preserveVolatiles(true, false);                          // restore xmm0..5; add rsp, 60h
+			stubSel.emit({ 0x41, 0xF7, 0xC3, 0x00, 0x01, 0x00, 0x00 });      // test r11d, 100h
+			const auto jzWinnerPos = stubSel.emitRel8Branch(0x74);           // jz lblWinner
+			stubSel.emit({ 0x44, 0x3A, 0xDE });                              // cmp r11b, sil
+			const auto jaeWinnerPos = stubSel.emitRel8Branch(0x73);          // jae lblWinner
+			stubSel.emit({ 0xE9 });                                          // jmp rel32 -> 0x142A4917C (foundPair=1)
+			const auto jmpFoundDispPos = stubSel.bytes.size();
+			stubSel.emitI32(0);
+			const auto lblWinner = stubSel.bytes.size();
+			stubSel.emit({ 0xE9 });                                          // jmp rel32 -> 0x142A4935A (winner check)
+			const auto jmpWinnerDispPos = stubSel.bytes.size();
+			stubSel.emitI32(0);
+
+			if (!stubSel.patchRel8(jzWinnerPos, lblWinner) ||
+			    !stubSel.patchRel8(jaeWinnerPos, lblWinner)) {
+				REX::ERROR("STQC: Internal branch overflow building SwapModeRebalance Spot 1 stub.");
+				return false;
+			}
+
+			// --- Stub 2 (Spot 2 @ 0x142A49338): SmartCap close-up target floor (BL = minDeg) ---
+			// Entry (both paths incl. 0x142A4927C): CL = winnerCurDeg, [rbp+48h] = winnerIdx,
+			// R13 = lodState, R14 = tempArray, RSP = 0 mod 16.
+			const auto addrCostLoop = addrTarget + kTargetPatchLen;          // 0x142A49342
+			const auto addrAbort    = addrCostLoop + 0x22F;                  // 0x142A49571
+			CodeBuf stubTgt;
+			stubTgt.preserveVolatiles(false, false);                         // sub rsp, 60h; save xmm0..5
+			stubTgt.emit({ 0x51 });                                          // push rcx
+			stubTgt.emit({ 0x52 });                                          // push rdx
+			stubTgt.emit({ 0x41, 0x50 });                                    // push r8
+			stubTgt.emit({ 0x41, 0x51 });                                    // push r9
+			stubTgt.emit({ 0x41, 0x52 });                                    // push r10
+			stubTgt.emit({ 0x41, 0x53 });                                    // push r11 (6 pushes -> 0 mod 16)
+			stubTgt.emit({ 0x48, 0x83, 0xEC, 0x20 });                        // sub rsp, 20h (shadow -> 0 mod 16)
+			stubTgt.emit({ 0x48, 0x8B, 0x45, 0x48 });                        // mov rax, qword ptr [rbp+48h] (winnerIdx)
+			stubTgt.emit({ 0x48, 0x8D, 0x14, 0x80 });                        // lea rdx, [rax+rax*4]
+			stubTgt.emit({ 0x41, 0x0F, 0xB6, 0x54, 0xD6, 0x01 });            // movzx edx, byte ptr [r14+rdx*8+1] (maxDeg)
+			stubTgt.emit({ 0x49, 0x8B, 0x8D, 0x50, 0x38, 0x00, 0x00 });      // mov rcx, qword ptr [r13+3850h]
+			stubTgt.emit({ 0x8B, 0x0C, 0xC1 });                              // mov ecx, dword ptr [rcx+rax*8] (handle)
+			stubTgt.emit({ 0x48, 0xB8 });                                    // movabs rax, &ComputeSwapRebalanceMinDeg
+			stubTgt.emitU64(reinterpret_cast<std::uint64_t>(&ComputeSwapRebalanceMinDeg));
+			stubTgt.emit({ 0xFF, 0xD0 });                                    // call rax
+			stubTgt.emit({ 0x88, 0xC3 });                                    // mov bl, al (BL = SmartCap minDeg floor)
+			stubTgt.emit({ 0x48, 0x83, 0xC4, 0x20 });                        // add rsp, 20h
+			stubTgt.emit({ 0x41, 0x5B });                                    // pop r11
+			stubTgt.emit({ 0x41, 0x5A });                                    // pop r10
+			stubTgt.emit({ 0x41, 0x59 });                                    // pop r9
+			stubTgt.emit({ 0x41, 0x58 });                                    // pop r8
+			stubTgt.emit({ 0x5A });                                          // pop rdx
+			stubTgt.emit({ 0x59 });                                          // pop rcx
+			stubTgt.preserveVolatiles(true, false);                          // restore xmm0..5; add rsp, 60h
+			stubTgt.emit({ 0x3A, 0xD9 });                                    // cmp bl, cl (minDeg >= curDeg, incl. curDeg==0)
+			const auto jaeAbortPos = stubTgt.emitRel8Branch(0x73);           // jae lblAbort
+			stubTgt.emit({ 0xE9 });                                          // jmp rel32 -> 0x142A49342 (cost check loop)
+			const auto jmpCostDispPos = stubTgt.bytes.size();
+			stubTgt.emitI32(0);
+			const auto lblAbort = stubTgt.bytes.size();
+			stubTgt.emit({ 0xE9 });                                          // jmp rel32 -> 0x142A49571 (abort)
+			const auto jmpAbortDispPos = stubTgt.bytes.size();
+			stubTgt.emitI32(0);
+
+			if (!stubTgt.patchRel8(jaeAbortPos, lblAbort)) {
+				REX::ERROR("STQC: Internal branch overflow building SwapModeRebalance Spot 2 stub.");
+				return false;
+			}
+
+			auto& tramp   = REL::GetTrampoline();
+			auto* memSel  = tramp.allocate(stubSel.bytes.size());
+			auto* memTgt  = tramp.allocate(stubTgt.bytes.size());
+			if (!memSel || !memTgt) {
+				REX::ERROR("STQC: Failed to allocate trampoline space for SwapModeRebalance stubs.");
+				return false;
+			}
+			const auto pStubSel = reinterpret_cast<std::uintptr_t>(memSel);
+			const auto pStubTgt = reinterpret_cast<std::uintptr_t>(memTgt);
+
+			const auto relFound  = static_cast<std::intptr_t>(addrFoundPair) - static_cast<std::intptr_t>(pStubSel + jmpFoundDispPos + 4);
+			const auto relWinner = static_cast<std::intptr_t>(addrWinner)    - static_cast<std::intptr_t>(pStubSel + jmpWinnerDispPos + 4);
+			const auto relCost   = static_cast<std::intptr_t>(addrCostLoop)  - static_cast<std::intptr_t>(pStubTgt + jmpCostDispPos + 4);
+			const auto relAbort  = static_cast<std::intptr_t>(addrAbort)     - static_cast<std::intptr_t>(pStubTgt + jmpAbortDispPos + 4);
+			if (relFound < INT32_MIN || relFound > INT32_MAX ||
+			    relWinner < INT32_MIN || relWinner > INT32_MAX ||
+			    relCost < INT32_MIN || relCost > INT32_MAX ||
+			    relAbort < INT32_MIN || relAbort > INT32_MAX) {
+				REX::ERROR("STQC: SwapModeRebalance stubs out of +-2GB range.");
+				return false;
+			}
+
+			const auto relFound32  = static_cast<std::int32_t>(relFound);
+			const auto relWinner32 = static_cast<std::int32_t>(relWinner);
+			const auto relCost32   = static_cast<std::int32_t>(relCost);
+			const auto relAbort32  = static_cast<std::int32_t>(relAbort);
+			std::memcpy(stubSel.bytes.data() + jmpFoundDispPos, &relFound32, sizeof(relFound32));
+			std::memcpy(stubSel.bytes.data() + jmpWinnerDispPos, &relWinner32, sizeof(relWinner32));
+			std::memcpy(stubTgt.bytes.data() + jmpCostDispPos, &relCost32, sizeof(relCost32));
+			std::memcpy(stubTgt.bytes.data() + jmpAbortDispPos, &relAbort32, sizeof(relAbort32));
+			std::memcpy(memSel, stubSel.bytes.data(), stubSel.bytes.size());
+			std::memcpy(memTgt, stubTgt.bytes.data(), stubTgt.bytes.size());
+
+			const std::span<const std::uint8_t> origSelectBytes{ kExpSelectCtx + 8, kSelectPatchLen };
+			const std::span<const std::uint8_t> origTargetBytes{ kExpTargetCtx + 14, kTargetPatchLen };
 
 			g_origSwapModeRebalance = OriginalTarget<SwapModeRebalanceFn>(addrCall);
-			const auto origTarget = REL::GetTrampoline().write_call<5>(addrCall, &Hook_SwapModeRebalance);
-			if (!origTarget) {
-				REX::ERROR("STQC: Failed to install SwapModeRebalance CALL5 hook at 0x{:X}.", addrCall);
+			if (!WriteJmp5WithNops(addrSelect, kSelectPatchLen, pStubSel) ||
+			    !WriteJmp5WithNops(addrTarget, kTargetPatchLen, pStubTgt) ||
+			    !tramp.write_call<5>(addrCall, &Hook_SwapModeRebalance)) {
+				const auto restore = [](std::uintptr_t site, std::span<const std::uint8_t> original) {
+					if (!VerifyBytes(site, original) && !REL::WriteSafe(site, original)) {
+						REX::ERROR("STQC: SwapModeRebalance rollback failed at 0x{:X}.", site);
+					}
+				};
+				restore(addrTarget, origTargetBytes);
+				restore(addrSelect, origSelectBytes);
+				REX::ERROR("STQC: Failed to install SwapModeRebalance SmartCap hooks; attempted rollback.");
 				return false;
 			}
 
-			REX::INFO("STQC: Installed SwapModeRebalance guard (call @ 0x{:X} -> orig 0x{:X}).", addrCall, origTarget);
+			REX::INFO(
+				"STQC: Installed SmartCap-aware SwapModeRebalance hooks (call @ 0x{:X}, select @ 0x{:X} -> 0x{:X} [{}B], target @ 0x{:X} -> 0x{:X} [{}B]).",
+				addrCall,
+				addrSelect,
+				pStubSel,
+				stubSel.bytes.size(),
+				addrTarget,
+				pStubTgt,
+				stubTgt.bytes.size());
 			return true;
 		}
 
@@ -4997,7 +5206,7 @@ namespace STQC
 			(warmDeg == 2) ? "Mip2" : "Off";
 
 		REX::INFO(
-			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebalBlk={}",
+			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebal=(blk={},clamp={})",
 			Version::DISPLAY,
 			a_reason,
 			total,
@@ -5041,7 +5250,8 @@ namespace STQC
 			dlss.driverOverrideActive || dlss.optiScalerDetected,
 			dlss.anyFrameGenActive,
 			ReadMenuDecayPreservedCount(),
-			g_swapRebalanceBlocked.load(std::memory_order_relaxed));
+			g_swapRebalanceBlocked.load(std::memory_order_relaxed),
+			g_swapRebalanceClamped.load(std::memory_order_relaxed));
 	}
 
 	bool EngineHooks::AreDegradeHooksActive() noexcept
