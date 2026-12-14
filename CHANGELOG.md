@@ -1,0 +1,102 @@
+# STQC — Changelog
+
+## Unreleased
+
+### VCO body tattoos
+
+- Fixed a conflict with Vitruvian Character Overhaul that could prevent tattoo packs such as Syeeb's VCO Body Tattoos from appearing on the body. STQC now leaves the resource ID function intact when it detects `VCOCore.dll`.
+- With VCO installed, STQC indexes both BA2 entries and loose DDS filenames in the background. Signs, kiosks, posters and other protected textures retain their 1K target on Very Low, including textures loaded before indexing finishes. No INI change is required.
+
+### 4K+ Texture Override
+
+- Added **STQC: 4K+ Texture Override** to Gameplay Options and `iLargeTextureOverride` to `[TextureQuality]` in `STQC.ini`. Choose **Off** (`0`, default), **Space Only** (`1`) or **Always** (`2`).
+- With **Medium** and **Space Only**, Starfield can stream native 4K and 8K textures in space and STQC resumes its 2K target after landing. The override applies to all tracked textures with a native edge of at least 4096 pixels, including rectangular planet maps.
+- Exempt textures bypass preset caps and mip offsets. Global sharpness, streaming settings, the VRAM watchdog and Emergency Purge still apply. Space transitions do not rewrite your settings.
+- Update the ESM, BA2 and DLL together. Existing INIs and four-option `STQC.pending` files are supported.
+
+### Settings persistence
+
+- If `STQC.ini` is read-only but its folder is writable, STQC saves the Gameplay Options in `STQC.pending` and restores them on restart. Changes to the INI's modification time take precedence. Disabling `bAutoSaveFromMenu` keeps menu changes session-only.
+- The log now includes the values saved to the INI and reports when the fallback is used or neither file can be written.
+- Added regression coverage for repeated saves with a read-only INI, stale fallback settings, and returning to normal in-place saves.
+
+## v3.1.2 — Hotfixes 1–4
+
+This changelog covers all changes since the original v3.1.2 release (`2f32e8a`).
+The hotfixes are cumulative. **Hotfix 4** includes all previous fixes.
+If you already use Hotfix 3, the only change in the package is the mod description in the ESM header.
+
+### Hotfix 4 — Mod description
+
+- Shortened the displayed description to **STQC**. The ESM generator now uses the same text.
+- Kept the `stqc-v-3-1-2.esm` filename, game records, DLL, BA2, and INI unchanged.
+
+### Hotfix 3 — OptiScaler compatibility
+
+- STQC now detects OptiScaler when loaded under its original name or as `dxgi.dll`, `winmm.dll`, `d3d12.dll`, `dbghelp.dll`, `version.dll`, `wininet.dll`, `winhttp.dll`, or `nvngx.dll`.
+- For renamed DLLs, STQC checks the original filename or product name in the file metadata to distinguish OptiScaler from Windows libraries and other mods.
+- A leftover `OptiScaler.ini` or an unused DLL in the game folder no longer causes STQC to report OptiScaler as active.
+- Detection runs during the existing module scan. The log shows which file STQC identified, for example `optiscaler=true (dxgi.dll)`.
+- STQC reads file versions through the system copy of `version.dll`, even when OptiScaler uses that filename.
+
+### Hotfix 2 — Startup fix
+
+- Fixed the **`Invalid ID: 0`** error introduced in Hotfix 1 during game data loading. STQC skips the optional `PauseMenu_QuitToDesktop` event when CommonLibSF provides no valid ID.
+- The build now checks that the required save-loading event has a valid ID.
+
+### Hotfix 1 — Stability, textures, and settings
+
+#### GPU, VRAM, and Emergency Purge
+
+- Deep Purge no longer forcibly evicts GPU memory heaps used by the game engine. It still frees empty blocks and adjusts residency priorities, reducing the risk of graphics device failures.
+- GPU memory pool sampling now runs on the render thread. Logs use the latest available sample.
+- Texture streaming and Deep Purge no longer run conflicting operations at the same time. STQC discards expired render-thread purge requests so they cannot run during the wrong stage.
+- Emergency Purge preserves updates the engine makes to the pending eviction counter while a purge is in progress.
+- The VRAM watchdog, Emergency Purge, and temporary streaming slowdown now coordinate budget changes. If you switch presets during a purge, STQC restores the most recent preset.
+- Fixed unintended Emergency Purge triggers when holding down the hotkey (`F10` by default).
+- STQC now checks `bEnabled` before installing hooks or reserving VRAM. Setting `bEnabled=0` skips both steps.
+
+#### SmartCap, menus, and upscalers
+
+- SmartCap checks texture table bounds and confirms that a slot is occupied before accessing it.
+- The Ultra preset now respects VRAM policies 1–3 even when texture quality hooks are unavailable.
+- DLSS detection stops scanning once it finds the module, including stock DLSS 3. If the module is missing, STQC retries up to three times per configuration. Changing the upscaler or Frame Generation setting triggers a new check.
+- When you disable upscaler protection in menus, STQC restores only the setting it changed.
+- Added validation and error handling to the BA2 scan that identifies signs and kiosks.
+
+#### INI, Gameplay Options, and saves
+
+- `STQC.ini` sets the initial values. Loading a save no longer overwrites manual edits with older menu settings.
+- Papyrus sends only the STQC options you change. For example, changing mip bias preserves the texture quality set in the INI.
+- Removed duplicate startup synchronization. STQC processes simultaneous changes in sequence and retries failed updates or saves on the next sync.
+- The fallback texture quality is now **2 — Low (1K)**. STQC reports a profile as applied only when all 19 settings are accepted.
+- Improved support for Unicode paths, UTF-8 files with a byte order mark (BOM), and concurrent writes that preserve NTFS hardlinks.
+- Numeric values default to decimal, accept hexadecimal with a `0x` prefix, and reject invalid suffixes. The log level now follows `bDebugLog`.
+
+#### Diagnostics and native code
+
+- Strengthened checks of game instructions before hook installation. STQC records original function targets before redirecting calls.
+- Mip selection hooks preserve additional registers. If installation fails, STQC attempts to roll back the entire set of mip selection patches.
+- BA2 scanning and freeze diagnostics now use the Windows thread pool. STQC avoids releasing the DXGI adapter during DLL teardown.
+- The optional `bFreezeStackSampler` diagnostic records each sampled thread's instruction address instead of walking its call stack while the thread is suspended. It remains off by default.
+- The menu diagnostics counter now updates only when debug logging is enabled.
+
+#### Localization, packaging, and builds
+
+- Corrected the English, Brazilian Portuguese, and Russian descriptions of automatic streaming speed: **Low +64 MB** and **Medium +48 MB** per cycle, with **512 MB** of fast eviction. Only the descriptions changed.
+- Updated INI comments and preset documentation, clarified menu VRAM thresholds, and corrected the ESM author credit (`alexhcx`).
+- Hotfix ZIPs include `Data/` at the root. The ESM filename stays the same to preserve references in existing saves.
+- The build pins public dependency versions, supports local sources, and allows incremental builds. Updated Visual Studio detection and UTF-8 support in the build scripts.
+- Building the ESM and BA2 no longer requires private scripts. The generator updates `spriggit/` without deleting user folders and checks the plugin name before overwriting records.
+- Packaging uses a temporary folder to keep stale files out of the archive. The build installs files into the game only when you pass `-DeployToData`.
+- Separated utilities for engine settings, file paths, module metadata, and hook code generation. Added local exports and offline dependencies to `.gitignore`.
+- Added `build-sfse.ps1 -CheckConfig` to test INI parsing, concurrent saves, and hardlink preservation.
+
+### Validation and known limitations
+
+- All 32 signatures matched the Starfield **1.16.244.0** executable on disk. A clean post-merge build of `master` passed the INI tests and produced three compiled Papyrus scripts and 30 localization tables. All 550 localized entries matched Hotfix 3.
+- OptiScaler detection was tested with renamed copies of OptiScaler **0.9.5** and with Windows DLLs. This test did not measure in-game stability.
+- Older saves may display menu values that differ from the INI until you change them. The available Papyrus API can read these options but cannot update the menu directly.
+- The current CommonLibSF version does not expose a valid ID for the optional quit-to-desktop event. Streamline's internal locking and long delays in main-thread display tasks still need in-game testing.
+
+Technical details and test plan: [STQC 3.1.2 review (Portuguese)](docs/revisao-3.1.2.md).

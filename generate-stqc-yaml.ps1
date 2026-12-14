@@ -3,7 +3,7 @@
     Generates the minimal, zero-conflict STQC (Starfield Texture Quality Control) ESM YAML tree:
       - Zero vanilla overrides (Light Master + Localized)
       - 1 localized Gameplay Options Group (STQC_GPOG_Main)
-      - 4 localized Gameplay Options (EN + PT-BR + RU + all official Starfield locales),
+      - 5 localized Gameplay Options (EN + PT-BR + RU + all official Starfield locales),
         pre-configured with safe 6-8 GB VRAM defaults (Low 1K)
       - 1 localized DLL-missing warning message
       - 1 ultra-thin StartGameEnabled Bridge Quest with Player ReferenceAlias
@@ -159,7 +159,7 @@ ModHeader:
   Version: 1
   FormVersion: 581
   Author: alexhcx
-  Description: Starfield Texture Quality Control v$version (SFSE Native SmartCap + Signage1K + 16GB+ Safe + DXGI VRAM Watchdog + RenderThread Deep Purge & WDDM Guard)
+  Description: STQC
   MasterReferences:
   - Master: Starfield.esm
 "@
@@ -180,6 +180,7 @@ Options:
   - 000802:$modKey
   - 000803:$modKey
   - 000804:$modKey
+  - 000805:$modKey
 "@
 Write-Utf8NoBom (Join-Path $srcDir "GameplayOptionsGroups\STQC_GPOG_Main - 000800_$modKey.yaml") $gpogYaml
 
@@ -450,7 +451,50 @@ Write-GameplayOption `
     )
 
 # ---------------------------------------------------------------------------
-# 7. Localized Warning Message: DLL Missing (000810)
+# 7. Gameplay Option 5: 4K+ Texture Override (000805)
+# ---------------------------------------------------------------------------
+Write-GameplayOption `
+    -FormIdHex "000805" `
+    -EditorId "STQC_Opt_LargeTextureOverride" `
+    -NameEn "STQC: 4K+ Texture Override" `
+    -NamePt "STQC: Preservar texturas 4K+" `
+    -NameRu "STQC: Сохранение текстур 4K+" `
+    -DescHeaderEn "Let Starfield choose the detail level for textures with a side of 4096 pixels or more. Smaller textures follow your preset. VRAM usage may increase." `
+    -DescHeaderPt "Deixa o Starfield escolher o nível de detalhe de texturas com pelo menos um lado de 4096 pixels ou mais. As menores seguem o perfil. O uso de VRAM pode aumentar." `
+    -DescHeaderRu "Позволяет Starfield выбирать уровень детализации текстур со стороной от 4096 пикселей. Для меньших текстур действует профиль. Расход видеопамяти может возрасти." `
+    -DefaultVal 0 `
+    -Choices @(
+        @{
+            Val    = 0
+            NameEn = "OFF (DEFAULT)"
+            NamePt = "DESATIVADO (PADRÃO)"
+            NameRu = "ВЫКЛ. (ПО УМОЛЧАНИЮ)"
+            DescEn = "Apply your texture quality preset everywhere."
+            DescPt = "Aplica o perfil de qualidade de texturas em todos os locais."
+            DescRu = "Выбранный профиль качества текстур действует везде."
+        },
+        @{
+            Val    = 1
+            NameEn = "SPACE ONLY"
+            NamePt = "SÓ NO ESPAÇO"
+            NameRu = "ТОЛЬКО В КОСМОСЕ"
+            DescEn = "Allow native 4K and 8K detail in space. Your preset takes over again after landing."
+            DescPt = "Permite detalhes nativos em 4K e 8K no espaço. O perfil volta a valer após o pouso."
+            DescRu = "В космосе доступны исходные текстуры 4K и 8K. После посадки снова действует выбранный профиль."
+        },
+        @{
+            Val    = 2
+            NameEn = "ALWAYS"
+            NamePt = "SEMPRE"
+            NameRu = "ВСЕГДА"
+            DescEn = "Exempt 4K+ textures from preset limits everywhere, including on planets."
+            DescPt = "Remove os limites do perfil para texturas 4K+ em todos os locais, inclusive na superfície dos planetas."
+            DescRu = "Текстуры 4K+ не ограничиваются профилем нигде, в том числе на поверхности планет."
+        }
+    )
+
+# ---------------------------------------------------------------------------
+# 8. Localized Warning Message: DLL Missing (000810)
 # ---------------------------------------------------------------------------
 $msgDllMissing = @"
 FormKey: 000810:$modKey
@@ -464,7 +508,7 @@ BNAM: 4294967295
 Write-Utf8NoBom (Join-Path $srcDir "Messages\STQC_Msg_DllMissing - 000810_$modKey.yaml") $msgDllMissing
 
 # ---------------------------------------------------------------------------
-# 8. Bridge Quest (000820) with Player ReferenceAlias
+# 9. Bridge Quest (000820) with Player ReferenceAlias
 # ---------------------------------------------------------------------------
 $questYaml = @"
 FormKey: 000820:$modKey
@@ -486,6 +530,9 @@ VirtualMachineAdapter:
     - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Opt_MipBias
       Object: 000804:$modKey
+    - MutagenObjectType: ScriptObjectProperty
+      Name: STQC_Opt_LargeTextureOverride
+      Object: 000805:$modKey
     - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Msg_DllMissing
       Object: 000810:$modKey

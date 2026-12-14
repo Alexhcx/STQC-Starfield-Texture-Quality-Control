@@ -12,6 +12,7 @@ Group GameplayOptions
     GameplayOption Property STQC_Opt_StreamingSpeed Auto Const
     GameplayOption Property STQC_Opt_VramPolicy Auto Const
     GameplayOption Property STQC_Opt_MipBias Auto Const
+    GameplayOption Property STQC_Opt_LargeTextureOverride Auto Const
 EndGroup
 
 Group Messages
@@ -21,14 +22,40 @@ EndGroup
 bool bDllWarned = false
 
 Event OnQuestInit()
-    RegisterForGameplayOptionChangedEvent()
-    CheckNative(true)
+    HandlePlayerLoadGame()
 EndEvent
 
 Function HandlePlayerLoadGame()
     RegisterForGameplayOptionChangedEvent()
-    CheckNative(true)
+    CancelTimer(805)
+    if CheckNative(true)
+        RefreshSpaceState()
+    endif
 EndFunction
+
+; A takeoff or landing can occur without changing the player's ship interior.
+; Only Space Only mode re-arms this real-time timer. Never save a location to the INI.
+Function RefreshSpaceState()
+    Actor playerRef = Game.GetPlayer()
+    bool inSpace = false
+    if playerRef
+        SpaceshipReference ship = playerRef.GetSpaceship()
+        if ship
+            inSpace = ship.IsInSpace()
+        else
+            inSpace = playerRef.IsInSpace()
+        endif
+    endif
+    if STQC_Native.UpdateSpaceState(inSpace)
+        StartTimer(1.0, 805)
+    endif
+EndFunction
+
+Event OnTimer(int aiTimerID)
+    if aiTimerID == 805
+        RefreshSpaceState()
+    endif
+EndEvent
 
 Event OnGameplayOptionChanged(GameplayOption[] aChangedOptions)
     ; The INI owns startup values. -1 leaves unrelated fields untouched, even
@@ -40,6 +67,7 @@ Event OnGameplayOptionChanged(GameplayOption[] aChangedOptions)
     int iSpeed = -1
     int iVram = -1
     int iMip = -1
+    int iOverride = -1
     if STQC_Opt_TextureQuality && aChangedOptions.Find(STQC_Opt_TextureQuality) >= 0
         iQuality = ReadIntOpt(STQC_Opt_TextureQuality, 2)
     endif
@@ -52,9 +80,21 @@ Event OnGameplayOptionChanged(GameplayOption[] aChangedOptions)
     if STQC_Opt_MipBias && aChangedOptions.Find(STQC_Opt_MipBias) >= 0
         iMip = ReadIntOpt(STQC_Opt_MipBias, 2)
     endif
-    if iQuality >= 0 || iSpeed >= 0 || iVram >= 0 || iMip >= 0
+    GameplayOption overrideOpt = STQC_Opt_LargeTextureOverride
+    if !overrideOpt
+        ; An existing save may have initialized the quest before this property existed.
+        overrideOpt = Game.GetFormFromFile(0x000805, "stqc-v-3-1-2.esm") as GameplayOption
+    endif
+    if overrideOpt && aChangedOptions.Find(overrideOpt) >= 0
+        iOverride = ReadIntOpt(overrideOpt, 0)
+    endif
+    if iQuality >= 0 || iSpeed >= 0 || iVram >= 0 || iMip >= 0 || iOverride >= 0
         if CheckNative(false)
-            STQC_Native.SyncGameplayOptions(iQuality, iSpeed, iVram, iMip)
+            STQC_Native.SyncGameplayOptionsEx(iQuality, iSpeed, iVram, iMip, iOverride)
+            if iOverride >= 0
+                CancelTimer(805)
+                RefreshSpaceState()
+            endif
         endif
     endif
 EndEvent

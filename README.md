@@ -35,6 +35,7 @@ Starfield does not include a real **Texture Quality** setting in its Display men
 ## Key Features
 
 - **Live Bidirectional Texture Quality Control:** Scale textures down to save VRAM (`512px`, `1K`, `2K`) or push them up (`4K Safe`, `Ultra 4K+`) live in-game — changes apply immediately and auto-save to `STQC.ini` so they take effect from boot.
+- **4K+ Texture Override:** Let Starfield use native detail for large textures in space and automatically return to your usual preset on the ground.
 - **Texture resolution control:** Native `DegradeLevel_Calc1/2/3` hooks adjust mip selection while retaining the vanilla LOD distances (`12.5 / 25 / 50 / 100 m`). Ultra and the high-VRAM policy can extend the screen-size curve.
 - **Built-in Menu Lag Fix:** Protects world textures from decay during menus while allowing 3D previews to stream. With the watchdog active it yields at 85% VRAM for heavy 3D previews and 93% for other menus, or earlier during emergency relief. If the decay hook is unavailable, the fallback pauses the streamer for the pause menu.
 - **Automatic DXGI VRAM Watchdog (Anti-1-FPS):** Polls `IDXGIAdapter3::QueryVideoMemoryInfo` every `250 ms` to monitor real VRAM usage against your GPU's Windows DXGI budget. If VRAM hits the budget cliff, STQC temporarily steps down texture mip levels to prevent WDDM System-RAM paging (1 FPS lock) and automatically restores your preset once VRAM recovers.
@@ -46,7 +47,15 @@ Starfield does not include a real **Texture Quality** setting in its Display men
 
 Open **Settings → Gameplay Options** and scroll to **STQC - Texture Quality Control**:
 
-`STQC.ini` sets the active preset at startup. Loading a save does not import its menu values. Starfield may still display those saved selections until you change them. Only options you change are applied, and `bAutoSaveFromMenu=0` keeps those changes in memory for this session. Update the DLL and the BA2 together.
+`STQC.ini` sets the active preset at startup. Loading a save does not import its menu values. Starfield may still display those saved selections until you change them. Only options you change are applied, and `bAutoSaveFromMenu=0` keeps those changes in memory for this session. Update the ESM, BA2 and DLL together.
+
+### If settings appear to reset after restarting
+
+1. Install the matching ESM, BA2 and DLL. The original 3.1.2 scripts could copy older menu values into the INI when loading a save. Check for older loose `STQC_BridgeQuestScript.pex`, `STQC_BridgePlayerAlias.pex` and `STQC_Native.pex` files overriding the BA2. Keep your existing `STQC.ini` when updating.
+2. Check that `[General]` has `bEnabled=1` and `bAutoSaveFromMenu=1` in the active `Data\SFSE\Plugins\STQC.ini`. With a mod manager, check the file your active profile supplies.
+3. After loading a save, change one STQC option, close the menu, and save the game. Copy `Documents\My Games\Starfield\SFSE\Logs\STQC.log` before restarting. Compare `Saved settings in-place` with `Loaded config from` and `Boot_kPostDataLoad` in the next log. If the values match, the preset persisted even if the menu shows a different selection.
+4. If STQC cannot open the INI for writing but can write to its folder, it saves just the menu options in `STQC.pending` beside the INI. Look for `Restored menu options` on the next launch. STQC ignores the fallback if the INI's modification time changes, and removes it after the next successful INI save. To discard it manually, close the game and delete `STQC.pending`.
+5. If the log says `Cannot save menu options`, check write access to the active INI and its folder. If it reports a successful save but the next launch reads defaults, check whether the mod manager replaced the INI or selected another profile.
 
 ### 1. STQC: Texture Quality
 
@@ -98,6 +107,26 @@ Adjusts live per-frame `fMipBiasOffset:Display`:
 | **VERY SHARP** | `-0.50` |
 | **MAXIMUM** | `-0.75` |
 
+### 5. STQC: 4K+ Texture Override
+
+For detailed planets from orbit and a 2K target on the surface, select **Medium (2K)** and **Space Only**. The equivalent `STQC.ini` settings are:
+
+```ini
+[TextureQuality]
+iTextureQuality = 3
+iLargeTextureOverride = 1
+```
+
+| Mode | `iLargeTextureOverride` | Effect |
+| :--- | :---: | :--- |
+| **Off** (default) | `0` | Apply the preset everywhere. Older INIs without this key use Off. |
+| **Space Only** | `1` | Bypass preset caps and mip offsets for 4K+ textures in space. Resume the preset after landing. |
+| **Always** | `2` | Bypass those limits for 4K+ textures everywhere, including cities and interiors. |
+
+The override covers **all tracked textures** with a native width or height of at least 4096 pixels, including rectangular planet maps and loose DDS replacements. Smaller or unidentified textures follow the preset. Starfield still chooses the detail level based on the view and available memory. An 8K texture can stream at 8K if the asset supports it. Global sharpness and streaming settings, the VRAM watchdog and Emergency Purge still apply.
+
+Space Only checks the player or piloted ship once per second during gameplay. Allow time for streaming after takeoff or landing. Look for `4K+ space override active` and `4K+ space override inactive` in `STQC.log` to confirm the transitions.
+
 ---
 
 ## Advanced `STQC.ini` Settings
@@ -122,10 +151,19 @@ bDebugLog = 1
 
 ## Compatibility
 
+- **Vitruvian Character Overhaul (VCO):** When STQC detects `VCOCore.dll`, it leaves the game's resource ID function intact for VCO tattoo materials. A background scan identifies signs in BA2 archives and loose DDS files, including those already loaded when the scan finishes. The same 1K signage protection applies on Very Low, independently of the 4K+ override.
 - **OptiScaler:** STQC checks loaded modules for `OptiScaler.dll` or an OptiScaler version resource under `dxgi.dll`, `winmm.dll`, `d3d12.dll`, `dbghelp.dll`, `version.dll`, `wininet.dll`, `winhttp.dll` or `nvngx.dll`. Look for `optiscaler=true (dxgi.dll)` or the corresponding filename in `STQC.log`. An INI alone does not count.
 - **Texture Packs / Retextures (1K / 2K / 4K):** 100% compatible. STQC controls the engine's mip-streaming tiering on top of any installed texture replacers.
 - **INI Tweaks / Performance Mods:** Compatible, but STQC will take priority over the specific texture streamer INI settings it manages (`bLimitStreamer`, `uiDefaultDegradeLevel`, `fTextureDegradeScreenSize0..3`, `fLODDegradeDistance0..3`, `uiMinimumFreeBudget`, `uiUnderBudgetThresholdV2`, `fMipBiasOffset`, etc.).
 - **Starfield version:** Native hooks target Starfield `1.16.244`. Signature mismatches disable the affected features. A new runtime still requires validation of the engine layouts and thread behavior.
+
+### Checking VCO tattoos and signage
+
+Start Starfield through SFSE with the mods enabled in the same profile. Logs are in `Documents\My Games\Starfield\SFSE\Logs`.
+
+1. Check `STQC.log` for `VCOCore detected`. Check that `VCOCore.log` does not report `material: resource id not matched (id 137049)`. Select a tattoo that supports the character's body type and check it in the preview and after leaving the character creator.
+2. Check `Signage1K: scanned` in `STQC.log`. `loose DDS matches` counts matching filenames in the game's `Data\Textures` and `Documents\My Games\Starfield\Data\Textures`. Zero is normal if all signs are archived. `early handles` counts textures tagged retroactively.
+3. To verify the 1K target, enable SmartCap and `bProtectSignageOnVeryLow`, select **Very Low**, turn off the 4K+ override and approach a high-resolution sign. The periodic `signage1K` hit counter records when STQC relaxes the 512px cap. Restart after adding loose texture files so the startup scan sees them.
 
 ---
 

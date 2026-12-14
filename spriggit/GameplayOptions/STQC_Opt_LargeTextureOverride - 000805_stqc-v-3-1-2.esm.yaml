@@ -1,0 +1,270 @@
+FormKey: 000805:stqc-v-3-1-2.esm
+EditorID: STQC_Opt_LargeTextureOverride
+FormVersion: 581
+Name:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: 'STQC: 4K+ Texture Override'
+  - Language: English
+    String: 'STQC: 4K+ Texture Override'
+  - Language: Spanish
+    String: 'STQC: 4K+ Texture Override'
+  - Language: French
+    String: 'STQC: 4K+ Texture Override'
+  - Language: Italian
+    String: 'STQC: 4K+ Texture Override'
+  - Language: Japanese
+    String: 'STQC: 4K+ Texture Override'
+  - Language: Polish
+    String: 'STQC: 4K+ Texture Override'
+  - Language: Portuguese_Brazil
+    String: 'STQC: Preservar texturas 4K+'
+  - Language: Russian
+    String: 'STQC: Сохранение текстур 4K+'
+  - Language: ChineseSimplified
+    String: 'STQC: 4K+ Texture Override'
+Description:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: >-
+      Let Starfield choose the detail level for textures with a side of 4096 pixels or more. Smaller textures follow your preset. VRAM usage may increase.
+
+      {0}
+
+      {1}
+
+      {2}
+  - Language: English
+    String: >-
+      Let Starfield choose the detail level for textures with a side of 4096 pixels or more. Smaller textures follow your preset. VRAM usage may increase.
+
+      {0}
+
+      {1}
+
+      {2}
+  - Language: Spanish
+    String: >-
+      Let Starfield choose the detail level for textures with a side of 4096 pixels or more. Smaller textures follow your preset. VRAM usage may increase.
+
+      {0}
+
+      {1}
+
+      {2}
+  - Language: French
+    String: >-
+      Let Starfield choose the detail level for textures with a side of 4096 pixels or more. Smaller textures follow your preset. VRAM usage may increase.
+
+      {0}
+
+      {1}
+
+      {2}
+  - Language: Italian
+    String: >-
+      Let Starfield choose the detail level for textures with a side of 4096 pixels or more. Smaller textures follow your preset. VRAM usage may increase.
+
+      {0}
+
+      {1}
+
+      {2}
+  - Language: Japanese
+    String: >-
+      Let Starfield choose the detail level for textures with a side of 4096 pixels or more. Smaller textures follow your preset. VRAM usage may increase.
+
+      {0}
+
+      {1}
+
+      {2}
+  - Language: Polish
+    String: >-
+      Let Starfield choose the detail level for textures with a side of 4096 pixels or more. Smaller textures follow your preset. VRAM usage may increase.
+
+      {0}
+
+      {1}
+
+      {2}
+  - Language: Portuguese_Brazil
+    String: >-
+      Deixa o Starfield escolher o nível de detalhe de texturas com pelo menos um lado de 4096 pixels ou mais. As menores seguem o perfil. O uso de VRAM pode aumentar.
+
+      {0}
+
+      {1}
+
+      {2}
+  - Language: Russian
+    String: >-
+      Позволяет Starfield выбирать уровень детализации текстур со стороной от 4096 пикселей. Для меньших текстур действует профиль. Расход видеопамяти может возрасти.
+
+      {0}
+
+      {1}
+
+      {2}
+  - Language: ChineseSimplified
+    String: >-
+      Let Starfield choose the detail level for textures with a side of 4096 pixels or more. Smaller textures follow your preset. VRAM usage may increase.
+
+      {0}
+
+      {1}
+
+      {2}
+Data:
+  MutagenObjectType: FloatGameplayOptionData
+  Value1: 0
+  Value2: 0
+  Max: 2
+  Step: 1
+Rewards:
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Apply your texture quality preset everywhere.'
+    - Language: English
+      String: '{0}: Apply your texture quality preset everywhere.'
+    - Language: Spanish
+      String: '{0}: Apply your texture quality preset everywhere.'
+    - Language: French
+      String: '{0}: Apply your texture quality preset everywhere.'
+    - Language: Italian
+      String: '{0}: Apply your texture quality preset everywhere.'
+    - Language: Japanese
+      String: '{0}: Apply your texture quality preset everywhere.'
+    - Language: Polish
+      String: '{0}: Apply your texture quality preset everywhere.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Aplica o perfil de qualidade de texturas em todos os locais.'
+    - Language: Russian
+      String: '{0}: Выбранный профиль качества текстур действует везде.'
+    - Language: ChineseSimplified
+      String: '{0}: Apply your texture quality preset everywhere.'
+  SettingValue: 0
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'OFF (DEFAULT)'
+    - Language: English
+      String: 'OFF (DEFAULT)'
+    - Language: Spanish
+      String: 'OFF (DEFAULT)'
+    - Language: French
+      String: 'OFF (DEFAULT)'
+    - Language: Italian
+      String: 'OFF (DEFAULT)'
+    - Language: Japanese
+      String: 'OFF (DEFAULT)'
+    - Language: Polish
+      String: 'OFF (DEFAULT)'
+    - Language: Portuguese_Brazil
+      String: 'DESATIVADO (PADRÃO)'
+    - Language: Russian
+      String: 'ВЫКЛ. (ПО УМОЛЧАНИЮ)'
+    - Language: ChineseSimplified
+      String: 'OFF (DEFAULT)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Allow native 4K and 8K detail in space. Your preset takes over again after landing.'
+    - Language: English
+      String: '{0}: Allow native 4K and 8K detail in space. Your preset takes over again after landing.'
+    - Language: Spanish
+      String: '{0}: Allow native 4K and 8K detail in space. Your preset takes over again after landing.'
+    - Language: French
+      String: '{0}: Allow native 4K and 8K detail in space. Your preset takes over again after landing.'
+    - Language: Italian
+      String: '{0}: Allow native 4K and 8K detail in space. Your preset takes over again after landing.'
+    - Language: Japanese
+      String: '{0}: Allow native 4K and 8K detail in space. Your preset takes over again after landing.'
+    - Language: Polish
+      String: '{0}: Allow native 4K and 8K detail in space. Your preset takes over again after landing.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Permite detalhes nativos em 4K e 8K no espaço. O perfil volta a valer após o pouso.'
+    - Language: Russian
+      String: '{0}: В космосе доступны исходные текстуры 4K и 8K. После посадки снова действует выбранный профиль.'
+    - Language: ChineseSimplified
+      String: '{0}: Allow native 4K and 8K detail in space. Your preset takes over again after landing.'
+  SettingValue: 1
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'SPACE ONLY'
+    - Language: English
+      String: 'SPACE ONLY'
+    - Language: Spanish
+      String: 'SPACE ONLY'
+    - Language: French
+      String: 'SPACE ONLY'
+    - Language: Italian
+      String: 'SPACE ONLY'
+    - Language: Japanese
+      String: 'SPACE ONLY'
+    - Language: Polish
+      String: 'SPACE ONLY'
+    - Language: Portuguese_Brazil
+      String: 'SÓ NO ESPAÇO'
+    - Language: Russian
+      String: 'ТОЛЬКО В КОСМОСЕ'
+    - Language: ChineseSimplified
+      String: 'SPACE ONLY'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Exempt 4K+ textures from preset limits everywhere, including on planets.'
+    - Language: English
+      String: '{0}: Exempt 4K+ textures from preset limits everywhere, including on planets.'
+    - Language: Spanish
+      String: '{0}: Exempt 4K+ textures from preset limits everywhere, including on planets.'
+    - Language: French
+      String: '{0}: Exempt 4K+ textures from preset limits everywhere, including on planets.'
+    - Language: Italian
+      String: '{0}: Exempt 4K+ textures from preset limits everywhere, including on planets.'
+    - Language: Japanese
+      String: '{0}: Exempt 4K+ textures from preset limits everywhere, including on planets.'
+    - Language: Polish
+      String: '{0}: Exempt 4K+ textures from preset limits everywhere, including on planets.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Remove os limites do perfil para texturas 4K+ em todos os locais, inclusive na superfície dos planetas.'
+    - Language: Russian
+      String: '{0}: Текстуры 4K+ не ограничиваются профилем нигде, в том числе на поверхности планет.'
+    - Language: ChineseSimplified
+      String: '{0}: Exempt 4K+ textures from preset limits everywhere, including on planets.'
+  SettingValue: 2
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'ALWAYS'
+    - Language: English
+      String: 'ALWAYS'
+    - Language: Spanish
+      String: 'ALWAYS'
+    - Language: French
+      String: 'ALWAYS'
+    - Language: Italian
+      String: 'ALWAYS'
+    - Language: Japanese
+      String: 'ALWAYS'
+    - Language: Polish
+      String: 'ALWAYS'
+    - Language: Portuguese_Brazil
+      String: 'SEMPRE'
+    - Language: Russian
+      String: 'ВСЕГДА'
+    - Language: ChineseSimplified
+      String: 'ALWAYS'
+  RewardValue: 0

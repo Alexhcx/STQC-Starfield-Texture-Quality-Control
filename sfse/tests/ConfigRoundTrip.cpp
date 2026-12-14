@@ -13,7 +13,8 @@ int main()
 	}
 	const auto ini = fs::path(exe).replace_extension(L".ini");
 	const auto link = fs::path(exe).replace_extension(L".hardlink");
-	if (fs::exists(ini) || fs::exists(link)) {
+	const auto pending = fs::path(exe).replace_extension(L".pending");
+	if (fs::exists(ini) || fs::exists(link) || fs::exists(pending) || fs::exists(pending.wstring() + L".tmp")) {
 		std::cerr << "Test paths already in use\n";
 		return 1;
 	}
@@ -31,8 +32,9 @@ int main()
 	config.Load();
 	const auto first = config.GetSnapshot();
 	bool ok = !first.debugLog && first.menuLagCooldownMs == 10 && first.purgeHotkeyVK == 123 &&
-	          first.textureQuality == 2 && first.mipBias == 4;
+	          first.textureQuality == 2 && first.mipBias == 4 && first.largeTextureOverride == 0;
 
+	ok = config.UpdateFromGameplayOptions(-1, -1, -1, -1, 1) && ok;
 	config.UpdateFromGameplayOptions(4, 3, 2, 1);
 	std::atomic<bool> saved{ true };
 	{
@@ -50,7 +52,40 @@ int main()
 	config.Load();
 	const auto last = config.GetSnapshot();
 	ok = ok && saved && fs::equivalent(ini, link) && !last.debugLog &&
-	     last.textureQuality == 4 && last.streamingSpeed == 3 && last.vramPolicy == 2 && last.mipBias == 1;
+	     last.textureQuality == 4 && last.streamingSpeed == 3 && last.vramPolicy == 2 && last.mipBias == 1 &&
+	     last.largeTextureOverride == 1;
+
+	// A read-only deployed INI must stay intact across multiple menu edits.
+	const auto revision = fs::last_write_time(ini);
+	constexpr auto writeBits = fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write;
+	fs::permissions(ini, writeBits, fs::perm_options::remove);
+	{
+		std::ofstream legacy(pending);
+		legacy << "STQC1 " << revision.time_since_epoch().count() << " 5 2 3 0 END\n";
+	}
+	config.Load();
+	ok = ok && config.GetSnapshot().textureQuality == 5 && config.GetSnapshot().largeTextureOverride == 1;
+	config.UpdateFromGameplayOptions(-1, -1, -1, -1, 2);
+	ok = config.Save() && ok;
+	config.UpdateFromGameplayOptions(3, 1, 4, 2);
+	ok = config.Save() && ok;
+	config.Load();
+	const auto restored = config.GetSnapshot();
+	ok = ok && fs::exists(pending) && fs::last_write_time(ini) == revision &&
+	     restored.textureQuality == 3 && restored.streamingSpeed == 1 && restored.vramPolicy == 4 &&
+	     restored.mipBias == 2 && !restored.debugLog && restored.purgeHotkeyVK == 123 &&
+	     restored.largeTextureOverride == 2;
+	fs::permissions(ini, writeBits, fs::perm_options::add);
+
+	// A newer manual configuration takes precedence over a stale fallback.
+	fs::last_write_time(ini, revision + std::chrono::seconds{ 2 });
+	config.Load();
+	ok = ok && config.GetSnapshot().textureQuality == 4;
+	config.UpdateFromGameplayOptions(1, 0, 0, 4);
+	ok = config.Save() && ok;
+	config.Load();
+	ok = ok && !fs::exists(pending) && fs::equivalent(ini, link) && config.GetSnapshot().textureQuality == 1;
+	fs::remove(pending);
 	fs::remove(link);
 	fs::remove(ini);
 	std::cout << (ok ? "Config round trip passed\n" : "Config round trip failed\n");

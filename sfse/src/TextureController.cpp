@@ -344,7 +344,8 @@ namespace STQC
 			p.degradeOffset,
 			a_settings.enableSmartPixelCap,
 			a_settings.protectSignageOnVeryLow,
-			allowWarmOffscreenCache);
+			allowWarmOffscreenCache,
+			a_settings.largeTextureOverride);
 		EngineHooks::SetMenuLagFixConfig(
 			a_settings.enableMenuLagFix,
 			static_cast<std::uint32_t>(std::clamp(a_settings.menuLagCooldownMs, 0, 5000)),
