@@ -11,7 +11,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^[A-Za-z0-9_-]+$')]
-    [string]$PluginName = "stqc-v-3-1-2",
+    [string]$PluginName = "STQC",
     [string]$OutputDir
 )
 

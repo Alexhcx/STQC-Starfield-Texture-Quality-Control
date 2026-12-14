@@ -83,7 +83,7 @@ Event OnGameplayOptionChanged(GameplayOption[] aChangedOptions)
     GameplayOption overrideOpt = STQC_Opt_LargeTextureOverride
     if !overrideOpt
         ; An existing save may have initialized the quest before this property existed.
-        overrideOpt = Game.GetFormFromFile(0x000805, "stqc-v-3-1-2.esm") as GameplayOption
+        overrideOpt = Game.GetFormFromFile(0x000805, "STQC.esm") as GameplayOption
     endif
     if overrideOpt && aChangedOptions.Find(overrideOpt) >= 0
         iOverride = ReadIntOpt(overrideOpt, 1)

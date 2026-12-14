@@ -1,4 +1,4 @@
-FormKey: 000820:stqc-v-3-1-2.esm
+FormKey: 000820:STQC.esm
 EditorID: STQC_BridgeQuest
 FormVersion: 581
 VirtualMachineAdapter:
@@ -7,35 +7,35 @@ VirtualMachineAdapter:
     Properties:
     - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Opt_TextureQuality
-      Object: 000801:stqc-v-3-1-2.esm
+      Object: 000801:STQC.esm
     - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Opt_StreamingSpeed
-      Object: 000802:stqc-v-3-1-2.esm
+      Object: 000802:STQC.esm
     - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Opt_VramPolicy
-      Object: 000803:stqc-v-3-1-2.esm
+      Object: 000803:STQC.esm
     - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Opt_MipBias
-      Object: 000804:stqc-v-3-1-2.esm
+      Object: 000804:STQC.esm
     - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Opt_LargeTextureOverride
-      Object: 000805:stqc-v-3-1-2.esm
+      Object: 000805:STQC.esm
     - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Msg_DllMissing
-      Object: 000810:stqc-v-3-1-2.esm
+      Object: 000810:STQC.esm
   Script:
     Name: ''
   Aliases:
   - Property:
       Name: ''
-      Object: 000820:stqc-v-3-1-2.esm
+      Object: 000820:STQC.esm
       Alias: 0
     Scripts:
     - Name: STQC_BridgePlayerAlias
       Properties:
       - MutagenObjectType: ScriptObjectProperty
         Name: BridgeQuest
-        Object: 000820:stqc-v-3-1-2.esm
+        Object: 000820:STQC.esm
 Name:
   TargetLanguage: English
   Values:

@@ -39,7 +39,7 @@ Starfield does not include a real **Texture Quality** setting in its Display men
 - **Texture resolution control:** Native `DegradeLevel_Calc1/2/3` hooks adjust mip selection while retaining the vanilla LOD distances (`12.5 / 25 / 50 / 100 m`). Ultra and the high-VRAM policy can extend the screen-size curve.
 - **Built-in Menu Lag Fix:** Protects world textures from decay during menus while allowing 3D previews to stream. With the watchdog active it yields at 85% VRAM for heavy 3D previews and 93% for other menus, or earlier during emergency relief. If the decay hook is unavailable, the fallback pauses the streamer for the pause menu.
 - **Automatic DXGI VRAM Watchdog (Anti-1-FPS):** Polls `IDXGIAdapter3::QueryVideoMemoryInfo` every `250 ms` to monitor real VRAM usage against your GPU's Windows DXGI budget. If VRAM hits the budget cliff, STQC temporarily steps down texture mip levels to prevent WDDM System-RAM paging (1 FPS lock) and automatically restores your preset once VRAM recovers.
-- **Zero Vanilla Edits:** `stqc-v-3-1-2.esm` is a Light Master (ESL-flagged) plugin with zero vanilla record overrides. Localized in English, Brazilian Portuguese, Russian and the other supported locales.
+- **Zero Vanilla Edits:** `STQC.esm` is a Light Master (ESL-flagged) plugin with zero vanilla record overrides. Localized in English, Brazilian Portuguese, Russian and the other supported locales.
 
 ---
 
@@ -134,6 +134,14 @@ Space Only checks the player or piloted ship once per second during gameplay. Al
 File location: `Data\SFSE\Plugins\STQC.ini`
 
 ```ini
+bProtectSignageOnVeryLow = 1
+bProtectHeroTextures = 1
+
+bUpscalerAwareMipBias = 1
+iForceAnisotropic = 16
+bForceLayeredAnisotropic = 1
+iLooseDdsStagingCache = 0
+
 bEnableMenuLagFix = 1
 iMenuLagCooldownMs = 300
 
@@ -143,6 +151,10 @@ iVramWatchdogHoldMs = 3000
 bDebugLog = 1
 ```
 
+- **`bProtectHeroTextures`:** Protects first-person weapons, NPC/player faces & eyes, and ship cockpits against aggressive mip caps (1K on Very Low, 2K on Low while VRAM is healthy) and shields them from Swap-Mode eviction.
+- **`bUpscalerAwareMipBias`:** Clamps negative `fMipBiasOffset` automatically on low upscaler render scales so `log2(renderScale) + offset >= -1.50` (prevents DLSS/FSR/XeSS shimmering).
+- **`iForceAnisotropic` / `bForceLayeredAnisotropic`:** Enforces `fMaxAnisotropy:Display` (with live D3D12 sampler rebuild) and layered material anisotropic filtering (`0` leaves AF game-controlled).
+- **`iLooseDdsStagingCache`:** Controls `bCacheStagingBuffer:Textures` (`0=Auto`, `1=Off/Save RAM`, `2=On/RAM Cache`) alongside automatic `bDynamicResidency:Textures = 1` for loose `.dds` mods.
 - **`bEnableMenuLagFix` / `iMenuLagCooldownMs`:** Toggle or tune the built-in Menu Lag Fix.
 - **`bEnableVramWatchdog` / `iVramWatchdogHoldMs`:** Toggle or tune the automatic DXGI VRAM Watchdog.
 - **`bDebugLog`:** Writes detailed diagnostics (including your GPU name, DXGI Budget, and Watchdog events) to `Documents\My Games\Starfield\SFSE\Logs\STQC.log`.
@@ -186,14 +198,14 @@ The archive uses the standard `Data\` root layout and works out of the box with 
 - **Manual:** Extract the contents into your root `Starfield\` folder so the files land inside `Starfield\Data\`:
   ```text
   Starfield\Data\
-  ├── stqc-v-3-1-2.esm
-  ├── stqc-v-3-1-2 - Main.ba2
+  ├── STQC.esm
+  ├── STQC - Main.ba2
   └── SFSE\
       └── Plugins\
           ├── STQC.dll
           └── STQC.ini
   ```
-  Enable `stqc-v-3-1-2.esm` in your load order / Creations menu.
+  Enable `STQC.esm` in your load order / Creations menu. If upgrading from `v3.1.2`, remove the old `stqc-v-3-1-2.esm` and `stqc-v-3-1-2 - Main.ba2`.
 
 > [!IMPORTANT]
 > Always launch Starfield via `sfse_loader.exe`.

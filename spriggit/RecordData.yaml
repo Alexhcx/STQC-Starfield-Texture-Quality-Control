@@ -1,7 +1,7 @@
 SpriggitSource:
   PackageName: Spriggit.Yaml.Starfield
   Version: 0.41
-ModKey: stqc-v-3-1-2.esm
+ModKey: STQC.esm
 GameRelease: Starfield
 ModHeader:
   Flags:

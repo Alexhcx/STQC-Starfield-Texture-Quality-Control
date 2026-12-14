@@ -5,7 +5,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^[A-Za-z0-9_-]+$')]
-    [string]$PluginName = "stqc-v-3-1-2",
+    [string]$PluginName = "STQC",
     [string]$StarfieldDir = $env:STARFIELD_DIR,
     [string]$PapyrusBase = $env:STQC_PAPYRUS_BASE,
     [string]$SpriggitCli = $env:STQC_SPRIGGIT_CLI,
@@ -31,8 +31,8 @@ if (!$SkipCpp) { & "$PSScriptRoot\build-sfse.ps1" -Clean:$CleanCpp }
 $build = Join-Path $PSScriptRoot 'build'
 $native = Join-Path $build 'SFSE\Plugins'
 $sources = Join-Path $PSScriptRoot 'papyrus'
-# Keep the published ModKey stable across DLL releases and isolate custom builds.
-$yaml = if ($PluginName -ceq 'stqc-v-3-1-2') { Join-Path $PSScriptRoot 'spriggit' } else { Join-Path $build "yaml-$PluginName" }
+# Keep the published ModKey (STQC.esm) stable across all releases and isolate custom builds.
+$yaml = if ($PluginName -ceq 'STQC') { Join-Path $PSScriptRoot 'spriggit' } else { Join-Path $build "yaml-$PluginName" }
 & "$PSScriptRoot\generate-stqc-yaml.ps1" -PluginName $PluginName -OutputDir $yaml
 
 # Package only this build's files. An old .pex or localization table must never enter the BA2.

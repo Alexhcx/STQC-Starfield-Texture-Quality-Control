@@ -1,6 +1,10 @@
 # STQC — Changelog
 
-## Unreleased
+## v3.2.0
+
+### Standardized Primary Plugin Filename (`STQC.esm`)
+
+- Standardized the primary plugin and archive filenames permanently to `STQC.esm` and `STQC - Main.ba2` across all future updates (replacing `stqc-v-3-1-2.esm` / `stqc-v-3-1-2 - Main.ba2`). Remove the old `stqc-v-3-1-2.esm` and `stqc-v-3-1-2 - Main.ba2` when upgrading to `v3.2.0`.
 
 ### Quality Protection, Filtering & Loose DDS Residency (P2)
 

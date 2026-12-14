@@ -1,4 +1,4 @@
-FormKey: 000800:stqc-v-3-1-2.esm
+FormKey: 000800:STQC.esm
 EditorID: STQC_GPOG_Main
 FormVersion: 581
 Name:
@@ -27,8 +27,8 @@ Name:
 Options:
   MutagenObjectType: GameplayOptionsGroupLeaf
   GameplayOptions:
-  - 000801:stqc-v-3-1-2.esm
-  - 000802:stqc-v-3-1-2.esm
-  - 000803:stqc-v-3-1-2.esm
-  - 000804:stqc-v-3-1-2.esm
-  - 000805:stqc-v-3-1-2.esm
+  - 000801:STQC.esm
+  - 000802:STQC.esm
+  - 000803:STQC.esm
+  - 000804:STQC.esm
+  - 000805:STQC.esm

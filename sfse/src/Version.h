@@ -24,10 +24,10 @@
 namespace STQC::Version
 {
 	inline constexpr std::uint16_t    MAJOR   = 3;
-	inline constexpr std::uint16_t    MINOR   = 1;
-	inline constexpr std::uint16_t    PATCH   = 2;
+	inline constexpr std::uint16_t    MINOR   = 2;
+	inline constexpr std::uint16_t    PATCH   = 0;
 	inline constexpr std::string_view SUFFIX  = "";
-	inline constexpr std::string_view DISPLAY = "3.1.2";
+	inline constexpr std::string_view DISPLAY = "3.2.0";
 	inline constexpr std::string_view NAME    = "STQC";
 	inline constexpr std::string_view AUTHOR  = "alexhcx";
 }
