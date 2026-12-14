@@ -84,8 +84,8 @@ namespace STQC
 		// 0=Soft(+0.50), 1=Default(0.00), 2=Sharp(-0.25, 8GB default), 3=VerySharp(-0.50), 4=Max(-0.75)
 		std::int32_t mipBias{ 2 };
 
-		// 0=apply preset, 1=exempt native 4K+ in space, 2=exempt native 4K+ everywhere.
-		std::int32_t largeTextureOverride{ 0 };
+		// 0=apply preset, 1=exempt native 4K+ in space [default], 2=exempt native 4K+ everywhere.
+		std::int32_t largeTextureOverride{ 1 };
 	};
 
 	class Config

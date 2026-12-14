@@ -119,8 +119,8 @@ iLargeTextureOverride = 1
 
 | Mode | `iLargeTextureOverride` | Effect |
 | :--- | :---: | :--- |
-| **Off** (default) | `0` | Apply the preset everywhere. Older INIs without this key use Off. |
-| **Space Only** | `1` | Bypass preset caps and mip offsets for 4K+ textures in space. Resume the preset after landing. |
+| **Off** | `0` | Apply the preset everywhere. |
+| **Space Only** (default) | `1` | Bypass preset caps and mip offsets for 4K+ textures in space. Resume the preset after landing. Older INIs without this key use Space Only. |
 | **Always** | `2` | Bypass those limits for 4K+ textures everywhere, including cities and interiors. |
 
 The override covers **all tracked textures** with a native width or height of at least 4096 pixels, including rectangular planet maps and loose DDS replacements. Smaller or unidentified textures follow the preset. Starfield still chooses the detail level based on the view and available memory. An 8K texture can stream at 8K if the asset supports it. Global sharpness and streaming settings, the VRAM watchdog and Emergency Purge still apply.

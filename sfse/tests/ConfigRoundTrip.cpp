@@ -32,9 +32,9 @@ int main()
 	config.Load();
 	const auto first = config.GetSnapshot();
 	bool ok = !first.debugLog && first.menuLagCooldownMs == 10 && first.purgeHotkeyVK == 123 &&
-	          first.textureQuality == 2 && first.mipBias == 4 && first.largeTextureOverride == 0;
+	          first.textureQuality == 2 && first.mipBias == 4 && first.largeTextureOverride == 1;
 
-	ok = config.UpdateFromGameplayOptions(-1, -1, -1, -1, 1) && ok;
+	ok = config.UpdateFromGameplayOptions(-1, -1, -1, -1, 0) && ok;
 	config.UpdateFromGameplayOptions(4, 3, 2, 1);
 	std::atomic<bool> saved{ true };
 	{
@@ -53,7 +53,7 @@ int main()
 	const auto last = config.GetSnapshot();
 	ok = ok && saved && fs::equivalent(ini, link) && !last.debugLog &&
 	     last.textureQuality == 4 && last.streamingSpeed == 3 && last.vramPolicy == 2 && last.mipBias == 1 &&
-	     last.largeTextureOverride == 1;
+	     last.largeTextureOverride == 0;
 
 	// A read-only deployed INI must stay intact across multiple menu edits.
 	const auto revision = fs::last_write_time(ini);
@@ -64,7 +64,7 @@ int main()
 		legacy << "STQC1 " << revision.time_since_epoch().count() << " 5 2 3 0 END\n";
 	}
 	config.Load();
-	ok = ok && config.GetSnapshot().textureQuality == 5 && config.GetSnapshot().largeTextureOverride == 1;
+	ok = ok && config.GetSnapshot().textureQuality == 5 && config.GetSnapshot().largeTextureOverride == 0;
 	config.UpdateFromGameplayOptions(-1, -1, -1, -1, 2);
 	ok = config.Save() && ok;
 	config.UpdateFromGameplayOptions(3, 1, 4, 2);

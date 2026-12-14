@@ -86,7 +86,7 @@ Event OnGameplayOptionChanged(GameplayOption[] aChangedOptions)
         overrideOpt = Game.GetFormFromFile(0x000805, "stqc-v-3-1-2.esm") as GameplayOption
     endif
     if overrideOpt && aChangedOptions.Find(overrideOpt) >= 0
-        iOverride = ReadIntOpt(overrideOpt, 0)
+        iOverride = ReadIntOpt(overrideOpt, 1)
     endif
     if iQuality >= 0 || iSpeed >= 0 || iVram >= 0 || iMip >= 0 || iOverride >= 0
         if CheckNative(false)

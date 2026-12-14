@@ -19,7 +19,7 @@
 
 ### 4K+ Texture Override
 
-- Added **STQC: 4K+ Texture Override** to Gameplay Options and `iLargeTextureOverride` to `[TextureQuality]` in `STQC.ini`. Choose **Off** (`0`, default), **Space Only** (`1`) or **Always** (`2`).
+- Added **STQC: 4K+ Texture Override** to Gameplay Options and `iLargeTextureOverride` to `[TextureQuality]` in `STQC.ini`. Choose **Off** (`0`), **Space Only** (`1`, default) or **Always** (`2`).
 - With **Medium** and **Space Only**, Starfield can stream native 4K and 8K textures in space and STQC resumes its 2K target after landing. The override applies to all tracked textures with a native edge of at least 4096 pixels, including rectangular planet maps.
 - Exempt textures bypass preset caps and mip offsets. Global sharpness, streaming settings, the VRAM watchdog and Emergency Purge still apply. Space transitions do not rewrite your settings.
 - Update the ESM, BA2 and DLL together. Existing INIs and four-option `STQC.pending` files are supported.

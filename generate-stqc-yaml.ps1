@@ -462,22 +462,22 @@ Write-GameplayOption `
     -DescHeaderEn "Let Starfield choose the detail level for textures with a side of 4096 pixels or more. Smaller textures follow your preset. VRAM usage may increase." `
     -DescHeaderPt "Deixa o Starfield escolher o nível de detalhe de texturas com pelo menos um lado de 4096 pixels ou mais. As menores seguem o perfil. O uso de VRAM pode aumentar." `
     -DescHeaderRu "Позволяет Starfield выбирать уровень детализации текстур со стороной от 4096 пикселей. Для меньших текстур действует профиль. Расход видеопамяти может возрасти." `
-    -DefaultVal 0 `
+    -DefaultVal 1 `
     -Choices @(
         @{
             Val    = 0
-            NameEn = "OFF (DEFAULT)"
-            NamePt = "DESATIVADO (PADRÃO)"
-            NameRu = "ВЫКЛ. (ПО УМОЛЧАНИЮ)"
+            NameEn = "OFF"
+            NamePt = "DESATIVADO"
+            NameRu = "ВЫКЛ."
             DescEn = "Apply your texture quality preset everywhere."
             DescPt = "Aplica o perfil de qualidade de texturas em todos os locais."
             DescRu = "Выбранный профиль качества текстур действует везде."
         },
         @{
             Val    = 1
-            NameEn = "SPACE ONLY"
-            NamePt = "SÓ NO ESPAÇO"
-            NameRu = "ТОЛЬКО В КОСМОСЕ"
+            NameEn = "SPACE ONLY (DEFAULT)"
+            NamePt = "SÓ NO ESPAÇO (PADRÃO)"
+            NameRu = "ТОЛЬКО В КОСМОСЕ (ПО УМОЛЧАНИЮ)"
             DescEn = "Allow native 4K and 8K detail in space. Your preset takes over again after landing."
             DescPt = "Permite detalhes nativos em 4K e 8K no espaço. O perfil volta a valer após o pouso."
             DescRu = "В космосе доступны исходные текстуры 4K и 8K. После посадки снова действует выбранный профиль."

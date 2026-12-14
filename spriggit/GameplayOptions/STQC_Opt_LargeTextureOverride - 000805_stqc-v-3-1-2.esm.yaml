@@ -119,8 +119,8 @@ Description:
       {2}
 Data:
   MutagenObjectType: FloatGameplayOptionData
-  Value1: 0
-  Value2: 0
+  Value1: 1
+  Value2: 1
   Max: 2
   Step: 1
 Rewards:
@@ -152,25 +152,25 @@ Rewards:
     TargetLanguage: English
     Values:
     - Language: German
-      String: 'OFF (DEFAULT)'
+      String: 'OFF'
     - Language: English
-      String: 'OFF (DEFAULT)'
+      String: 'OFF'
     - Language: Spanish
-      String: 'OFF (DEFAULT)'
+      String: 'OFF'
     - Language: French
-      String: 'OFF (DEFAULT)'
+      String: 'OFF'
     - Language: Italian
-      String: 'OFF (DEFAULT)'
+      String: 'OFF'
     - Language: Japanese
-      String: 'OFF (DEFAULT)'
+      String: 'OFF'
     - Language: Polish
-      String: 'OFF (DEFAULT)'
+      String: 'OFF'
     - Language: Portuguese_Brazil
-      String: 'DESATIVADO (PADRÃO)'
+      String: 'DESATIVADO'
     - Language: Russian
-      String: 'ВЫКЛ. (ПО УМОЛЧАНИЮ)'
+      String: 'ВЫКЛ.'
     - Language: ChineseSimplified
-      String: 'OFF (DEFAULT)'
+      String: 'OFF'
   RewardValue: 0
 - Description:
     TargetLanguage: English
@@ -200,25 +200,25 @@ Rewards:
     TargetLanguage: English
     Values:
     - Language: German
-      String: 'SPACE ONLY'
+      String: 'SPACE ONLY (DEFAULT)'
     - Language: English
-      String: 'SPACE ONLY'
+      String: 'SPACE ONLY (DEFAULT)'
     - Language: Spanish
-      String: 'SPACE ONLY'
+      String: 'SPACE ONLY (DEFAULT)'
     - Language: French
-      String: 'SPACE ONLY'
+      String: 'SPACE ONLY (DEFAULT)'
     - Language: Italian
-      String: 'SPACE ONLY'
+      String: 'SPACE ONLY (DEFAULT)'
     - Language: Japanese
-      String: 'SPACE ONLY'
+      String: 'SPACE ONLY (DEFAULT)'
     - Language: Polish
-      String: 'SPACE ONLY'
+      String: 'SPACE ONLY (DEFAULT)'
     - Language: Portuguese_Brazil
-      String: 'SÓ NO ESPAÇO'
+      String: 'SÓ NO ESPAÇO (PADRÃO)'
     - Language: Russian
-      String: 'ТОЛЬКО В КОСМОСЕ'
+      String: 'ТОЛЬКО В КОСМОСЕ (ПО УМОЛЧАНИЮ)'
     - Language: ChineseSimplified
-      String: 'SPACE ONLY'
+      String: 'SPACE ONLY (DEFAULT)'
   RewardValue: 0
 - Description:
     TargetLanguage: English
