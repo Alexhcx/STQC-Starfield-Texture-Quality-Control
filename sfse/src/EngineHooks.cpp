@@ -67,6 +67,7 @@ namespace STQC
 		constexpr std::uintptr_t kRvaQueryGpuMemCall         = 0x0291D7F2;  // 5 bytes  (E8 49 63 0B 00 -> 0x1429D3B40 QueryGpuMemoryStats)
 		constexpr std::uintptr_t kRvaSmoothedBudgetLoad      = 0x029D3D2E;  // 7 bytes  (mov rcx, [0x1461FAD08] inside 0x1429D3B40)
 		constexpr std::uintptr_t kRvaSmoothedBudgetStore     = 0x029D3D7B;  // 7 bytes  (mov [0x1461FAD08], rcx inside 0x1429D3B40)
+		constexpr std::uintptr_t kRvaRebuildAnisoSamplers    = 0x029D6C80;  // 24 bytes (RebuildGlobalAnisotropicSamplers(float maxAniso))
 		constexpr std::uintptr_t kRvaInvalidateRenderGraphs  = 0x029881C0;  // 16 bytes (InvalidateRenderGraphs — RenderThread)
 		constexpr std::uintptr_t kRvaSlDlssFreeCtx           = 0x029884DB;  // 18 bytes (SetDLSSLoaded -> call 0x142A6EE90 at +0x08)
 		constexpr std::uintptr_t kRvaSlDlssFreeCall          = 0x029884E3;  // 5 bytes  (E8 A8 69 0E 00 -> 0x142A6EE90)
@@ -110,18 +111,23 @@ namespace STQC
 		constexpr std::uint32_t kMaxTrackedHandles = 131072;  // 128K handles -> 512 KB flat atomic table
 
 		// Packed 32-bit per-handle Smart Cap entry:
-		//  bits  0..7 : minDeg512 (smallest chunk with pixels <= 512*512)
-		//  bits  8..15: minDeg1K  (smallest chunk with pixels <= 1024*1024)
-		//  bits 16..23: minDeg2K  (smallest chunk with pixels <= 2048*2048)
+		//  bits  0..6 : minDeg512 (smallest chunk with pixels <= 512*512; max 7)
+		//  bits  8..14: minDeg1K  (smallest chunk with pixels <= 1024*1024; max 7)
+		//  bits 16..22: minDeg2K  (smallest chunk with pixels <= 2048*2048; max 7)
+		//  bit  23    : hero priority tier (1st-person weapons, NPC faces/eyes, ship cockpits)
 		//  bit  24    : valid (1 = populated)
 		//  bits 25..26: native resolution bucket (0=<=512px, 1=1K, 2=2K, 3=4K+)
 		//  bit  27    : source (1=exact BA2 header, 0=gpuResource/DDS fallback)
 		//  bit  28    : protected signage/kiosk/billboard/poster/screen/decal (promoted to 1K on Very Low)
 		//  bits 29..31: live currentDegrade (0..7) captured whenever BindTexDesc binds a new mip
+		constexpr std::uint32_t kEntryHeroBit      = 1u << 23;
 		constexpr std::uint32_t kEntryValidBit     = 1u << 24;
 		constexpr std::uint32_t kEntrySourceBA2    = 1u << 27;
 		constexpr std::uint32_t kEntryProtectedBit = 1u << 28;
 		constexpr std::uint32_t kEntryCurDegMask   = 7u << 29;
+
+		constexpr std::uint8_t kProtFlagSignage = 1u << 0;
+		constexpr std::uint8_t kProtFlagHero    = 1u << 1;
 
 		[[nodiscard]] constexpr std::uint32_t PackCapEntry(
 			std::uint8_t a_min512,
@@ -130,11 +136,13 @@ namespace STQC
 			std::uint8_t a_bucket,
 			bool         a_fromBA2,
 			bool         a_protected,
-			std::uint8_t a_curDeg = 7) noexcept
+			std::uint8_t a_curDeg = 7,
+			bool         a_hero = false) noexcept
 		{
-			return static_cast<std::uint32_t>(a_min512) |
-			       (static_cast<std::uint32_t>(a_min1K) << 8) |
-			       (static_cast<std::uint32_t>(a_min2K) << 16) |
+			return static_cast<std::uint32_t>(a_min512 & 0x7Fu) |
+			       (static_cast<std::uint32_t>(a_min1K & 0x7Fu) << 8) |
+			       (static_cast<std::uint32_t>(a_min2K & 0x7Fu) << 16) |
+			       (a_hero ? kEntryHeroBit : 0u) |
 			       kEntryValidBit |
 			       ((static_cast<std::uint32_t>(a_bucket) & 3u) << 25) |
 			       (a_fromBA2 ? kEntrySourceBA2 : 0u) |
@@ -189,10 +197,10 @@ namespace STQC
 		std::shared_mutex                                      g_ba2MapMutex;
 		std::unordered_map<TexIdKey, std::uint32_t, TexIdHash> g_ba2MetaByTexId;
 
-		// Set of protected signage/kiosk/billboard/poster/screen/decal TexIdKeys
-		// BA2 indexes plus live resource IDs or, with VCO, loose DDS names.
-		std::shared_mutex                           g_protectedIdMutex;
-		std::unordered_set<TexIdKey, TexIdHash>     g_protectedTexIds;
+		// Map of protected texture TexIdKeys -> flags (kProtFlagSignage | kProtFlagHero)
+		// Populated by BA2 archive scan, loose DDS scan, and live BSResIdGen hook.
+		std::shared_mutex                                     g_protectedIdMutex;
+		std::unordered_map<TexIdKey, std::uint8_t, TexIdHash> g_protectedTexIds;
 		// Temporary ID snapshot for bindings that precede the loose-file index.
 		// Protected by g_protectedIdMutex; never read game-owned memory from the scanner.
 		std::unique_ptr<TexIdKey[]>                 g_earlyBindings;
@@ -206,6 +214,9 @@ namespace STQC
 		std::atomic<std::uint32_t>                  g_scanProtectedIndexed{ 0 };
 		std::atomic<std::uint32_t>                  g_runtimeProtectedIndexed{ 0 };
 		std::atomic<std::uint64_t>                  g_signagePromotedHits{ 0 };
+		std::atomic<std::uint32_t>                  g_scanHeroIndexed{ 0 };
+		std::atomic<std::uint32_t>                  g_runtimeHeroIndexed{ 0 };
+		std::atomic<std::uint64_t>                  g_heroPromotedHits{ 0 };
 
 		std::uintptr_t g_exeBase = 0;
 
@@ -216,6 +227,7 @@ namespace STQC
 		std::atomic<std::int32_t>  g_largeTextureMode{ 0 };
 		std::atomic<bool>          g_inSpace{ false };
 		std::atomic<bool>          g_protectSignageOnVeryLow{ true };
+		std::atomic<bool>          g_protectHeroTextures{ true };
 		std::atomic<bool>          g_warmOffscreenRequested{ false };
 		std::atomic<std::int32_t>  g_offscreenMaxDeg{ kOffscreenWarmOff };  // 1=FullWarm, 2=MedWarm, 0xFF=Off
 		std::atomic<std::int32_t>  g_userDegradeOffset{ 0 };
@@ -350,7 +362,9 @@ namespace STQC
 		// and uiUpscalingTechnique changes genuinely execute Starfield's view update + DLSS-G/FSR3-FG swapchain
 		// rebuild + RenderGraph invalidation (verified by 24-byte prologue signature before binding).
 		using OnDisplaySettingChangedFn = void(__fastcall*)(RE::Setting*);
+		using RebuildAnisoSamplersFn    = void(__fastcall*)(float a_maxAniso);
 		OnDisplaySettingChangedFn  g_onDisplaySettingChanged = nullptr;
+		RebuildAnisoSamplersFn     g_rebuildAnisoSamplers    = nullptr;
 		std::atomic<std::uint32_t> g_purgePendingMainTasks{ 0 };
 
 		// v2.1.2 Engine pendingEvictionBytes (0x145FC2D20) self-heal & budgetState telemetry
@@ -528,10 +542,10 @@ namespace STQC
 			return false;
 		}
 
-		[[nodiscard]] bool IsProtectedSignagePath(std::string_view a_rawPath) noexcept
+		[[nodiscard]] std::uint8_t ClassifyProtectedPath(std::string_view a_rawPath) noexcept
 		{
 			if (a_rawPath.empty()) {
-				return false;
+				return 0u;
 			}
 
 			char        buf[512];
@@ -553,22 +567,57 @@ namespace STQC
 
 			const std::string_view p{ buf, len };
 
-			// Must be a texture path (if it has a folder prefix, ignore meshes/materials/etc. fast)
+			// Fast reject for distant terrain/LOD/sky/water textures
 			if (p.find("textures/lod/"sv) != std::string_view::npos ||
 			    p.find("/lod/"sv) != std::string_view::npos ||
 			    p.find("landscape/"sv) != std::string_view::npos ||
 			    p.find("planets/"sv) != std::string_view::npos ||
 			    p.find("terrain/"sv) != std::string_view::npos ||
 			    p.find("sky/"sv) != std::string_view::npos ||
-			    p.find("clothes/"sv) != std::string_view::npos ||
-			    p.find("actors/"sv) != std::string_view::npos ||
 			    p.find("water/"sv) != std::string_view::npos) {
-				return false;
+				return 0u;
+			}
+
+			std::uint8_t flags = 0u;
+
+			// 1. Hero Priority Protection (v3.2 P2):
+			//    Tightly scoped to high-visibility player/dialogue focal assets:
+			//     - 1st-person & character weapons (textures/weapons/...)
+			//     - NPC & player faces, heads, eyes, and facegen customization
+			//     - Ship cockpits & pilot instrument consoles
+			const bool isWeapon =
+				p.find("textures/weapons/"sv) != std::string_view::npos ||
+				p.starts_with("weapons/"sv);
+			const bool isFaceGen =
+				p.find("facecustomization"sv) != std::string_view::npos ||
+				p.find("/facegen/"sv) != std::string_view::npos ||
+				(p.find("actors/"sv) != std::string_view::npos &&
+				 (p.find("/faces/"sv) != std::string_view::npos ||
+				  p.find("/face/"sv) != std::string_view::npos ||
+				  p.find("/eyes/"sv) != std::string_view::npos ||
+				  p.find("/eye/"sv) != std::string_view::npos ||
+				  p.find("/head/"sv) != std::string_view::npos ||
+				  p.find("/heads/"sv) != std::string_view::npos ||
+				  p.find("/mouth/"sv) != std::string_view::npos ||
+				  p.find("/teeth/"sv) != std::string_view::npos ||
+				  p.find("eyelash"sv) != std::string_view::npos ||
+				  p.find("eyebrow"sv) != std::string_view::npos ||
+				  p.find("cornea"sv) != std::string_view::npos ||
+				  p.find("iris"sv) != std::string_view::npos));
+			const bool isCockpit = p.find("cockpit"sv) != std::string_view::npos;
+			if (isWeapon || isFaceGen || isCockpit) {
+				flags |= kProtFlagHero;
+			}
+
+			// 2. Signage / Kiosk / Billboard / Poster / Screen / Decal (Signage1K)
+			if (p.find("clothes/"sv) != std::string_view::npos ||
+			    p.find("actors/"sv) != std::string_view::npos) {
+				return flags;
 			}
 
 			if (p.find("textures/interface/"sv) != std::string_view::npos ||
 			    p.find("textures/setdressing/neon/"sv) != std::string_view::npos) {
-				return true;
+				return static_cast<std::uint8_t>(flags | kProtFlagSignage);
 			}
 
 			static constexpr std::string_view kStrongKeywords[] = {
@@ -584,12 +633,12 @@ namespace STQC
 			};
 			for (const auto kw : kStrongKeywords) {
 				if (p.find(kw) != std::string_view::npos) {
-					return true;
+					return static_cast<std::uint8_t>(flags | kProtFlagSignage);
 				}
 			}
 
 			if (HasSignToken(p)) {
-				return true;
+				return static_cast<std::uint8_t>(flags | kProtFlagSignage);
 			}
 
 			if (p.find("decal"sv) != std::string_view::npos) {
@@ -601,13 +650,19 @@ namespace STQC
 				};
 				for (const auto ex : kEnvDecalExclude) {
 					if (p.find(ex) != std::string_view::npos) {
-						return false;
+						return flags;
 					}
 				}
-				return true;
+				return static_cast<std::uint8_t>(flags | kProtFlagSignage);
 			}
 
-			return false;
+			return flags;
+		}
+
+		[[nodiscard]] constexpr std::uint32_t ProtectedFlagsToEntryBits(std::uint8_t a_flags) noexcept
+		{
+			return ((a_flags & kProtFlagSignage) ? kEntryProtectedBit : 0u) |
+			       ((a_flags & kProtFlagHero) ? kEntryHeroBit : 0u);
 		}
 
 		void BeginEarlyBindings() noexcept
@@ -615,7 +670,7 @@ namespace STQC
 			// Allocate once before installing the capture hooks. No allocations on bind.
 			g_earlyBindings.reset(new (std::nothrow) TexIdKey[kMaxTrackedHandles]{});
 			if (!g_earlyBindings) {
-				REX::WARN("STQC: Unable to retain pre-index texture IDs; signage will update on rebind.");
+				REX::WARN("STQC: Unable to retain pre-index texture IDs; protected tiers will update on rebind.");
 				return;
 			}
 			g_trackingEarlyBindings.store(true, std::memory_order_release);
@@ -640,10 +695,10 @@ namespace STQC
 					return store();
 				}
 			}
-			if ((a_packed & kEntryProtectedBit) == 0) {
+			if ((a_packed & (kEntryProtectedBit | kEntryHeroBit)) != (kEntryProtectedBit | kEntryHeroBit)) {
 				std::shared_lock lock{ g_protectedIdMutex };
-				if (g_protectedTexIds.contains(a_key)) {
-					a_packed |= kEntryProtectedBit;
+				if (const auto it = g_protectedTexIds.find(a_key); it != g_protectedTexIds.end()) {
+					a_packed |= ProtectedFlagsToEntryBits(it->second);
 				}
 			}
 			return store();
@@ -658,9 +713,14 @@ namespace STQC
 			std::uint32_t tagged = 0;
 			const auto last = g_maxSeenHandle.load(std::memory_order_relaxed);
 			for (std::uint32_t i = 0; i <= last && i < kMaxTrackedHandles; ++i) {
-				if (g_earlyBindings[i].b != 0 && g_protectedTexIds.contains(g_earlyBindings[i])) {
-					g_texCapTable[i].fetch_or(kEntryProtectedBit, std::memory_order_relaxed);
-					++tagged;
+				if (g_earlyBindings[i].b != 0) {
+					if (const auto it = g_protectedTexIds.find(g_earlyBindings[i]); it != g_protectedTexIds.end()) {
+						const auto bits = ProtectedFlagsToEntryBits(it->second);
+						if (bits != 0) {
+							g_texCapTable[i].fetch_or(bits, std::memory_order_relaxed);
+							++tagged;
+						}
+					}
 				}
 			}
 			g_earlyBindings.reset();
@@ -668,17 +728,28 @@ namespace STQC
 			return tagged;
 		}
 
-		void RegisterProtectedTexId(const TexIdKey& a_key) noexcept
+		void RegisterProtectedTexId(const TexIdKey& a_key, std::uint8_t a_flags) noexcept
 		{
+			if (a_flags == 0u) {
+				return;
+			}
 			{
 				std::shared_lock lock{ g_protectedIdMutex };
-				if (g_protectedTexIds.contains(a_key)) {
-					return;
+				if (const auto it = g_protectedTexIds.find(a_key); it != g_protectedTexIds.end()) {
+					if ((it->second & a_flags) == a_flags) {
+						return;
+					}
 				}
 			}
 			std::unique_lock lock{ g_protectedIdMutex };
-			if (g_protectedTexIds.insert(a_key).second) {
+			auto& slot = g_protectedTexIds[a_key];
+			const std::uint8_t added = static_cast<std::uint8_t>(a_flags & ~slot);
+			slot |= a_flags;
+			if (added & kProtFlagSignage) {
 				g_runtimeProtectedIndexed.fetch_add(1, std::memory_order_relaxed);
+			}
+			if (added & kProtFlagHero) {
+				g_runtimeHeroIndexed.fetch_add(1, std::memory_order_relaxed);
 			}
 		}
 
@@ -689,8 +760,8 @@ namespace STQC
 			if (!a_outId || !a_path || a_outId->b != 0x00736464u) {
 				return;
 			}
-			if (IsProtectedSignagePath(std::string_view{ a_path })) {
-				RegisterProtectedTexId(*a_outId);
+			if (const auto flags = ClassifyProtectedPath(std::string_view{ a_path }); flags != 0u) {
+				RegisterProtectedTexId(*a_outId, flags);
 			}
 		}
 
@@ -716,7 +787,13 @@ namespace STQC
 			return { crc(path.substr(slash + 1, path.size() - slash - 5)), 0x00736464u, crc(path.substr(0, slash)) };
 		}
 
-		void ScanLooseSignage(const std::filesystem::path& a_dataDir, std::vector<TexIdKey>& a_outKeys)
+		struct ProtectedScanEntry
+		{
+			TexIdKey     key{};
+			std::uint8_t flags{ 0 };
+		};
+
+		void ScanLooseSignage(const std::filesystem::path& a_dataDir, std::vector<ProtectedScanEntry>& a_outKeys)
 		{
 			namespace fs = std::filesystem;
 			std::error_code ec;
@@ -741,21 +818,21 @@ namespace STQC
 					continue;
 				}
 				auto relative = PathToUtf8(path.lexically_relative(a_dataDir));
-				if (IsProtectedSignagePath(relative)) {
+				if (const auto flags = ClassifyProtectedPath(relative); flags != 0u) {
 					const auto key = LooseDdsKey(std::move(relative));
 					if (key.b != 0) {
-						a_outKeys.push_back(key);
+						a_outKeys.push_back(ProtectedScanEntry{ key, flags });
 					}
 				}
 			}
 			if (ec) {
-				REX::WARN("STQC: Incomplete loose signage scan of '{}': {}", PathToUtf8(root), ec.value());
+				REX::WARN("STQC: Incomplete loose protected-asset scan of '{}': {}", PathToUtf8(root), ec.value());
 			}
 		}
 
 		void ScanSingleBA2ForSignage(
-			const std::filesystem::path& a_ba2Path,
-			std::vector<TexIdKey>&       a_outKeys)
+			const std::filesystem::path&     a_ba2Path,
+			std::vector<ProtectedScanEntry>& a_outKeys)
 		{
 			std::ifstream fs(a_ba2Path, std::ios::binary);
 			if (!fs.is_open()) {
@@ -813,7 +890,7 @@ namespace STQC
 				return;
 			}
 
-			std::vector<std::uint32_t> matchedIndices;
+			std::vector<std::pair<std::uint32_t, std::uint8_t>> matchedIndices;
 			matchedIndices.reserve(256);
 			std::size_t cursor = 0;
 			for (std::uint32_t i = 0; i < numFiles; ++i) {
@@ -828,8 +905,8 @@ namespace STQC
 				}
 				const std::string_view pathView{ nameBuf.data() + cursor, strLen };
 				cursor += strLen;
-				if (IsProtectedSignagePath(pathView)) {
-					matchedIndices.push_back(i);
+				if (const auto flags = ClassifyProtectedPath(pathView); flags != 0u) {
+					matchedIndices.emplace_back(i, flags);
 				}
 			}
 
@@ -837,23 +914,23 @@ namespace STQC
 				return;
 			}
 
-			// Pass 2: Read entry directory up to matchedIndices.back() to extract exact 12-byte TexIdKeys
+			// Pass 2: Read entry directory up to matchedIndices.back().first to extract exact 12-byte TexIdKeys
 			fs.seekg(static_cast<std::streamoff>(24ULL + extraHdrBytes), std::ios::beg);
 			std::uint8_t       entryHdr[24]{};
 			std::uint8_t       chunkSkipBuf[256]{};
-			const std::uint32_t maxIdx = matchedIndices.back();
+			const std::uint32_t maxIdx = matchedIndices.back().first;
 			std::size_t         matchPos = 0;
 
 			for (std::uint32_t i = 0; i <= maxIdx; ++i) {
 				if (!fs.read(reinterpret_cast<char*>(entryHdr), sizeof(entryHdr))) {
 					return;
 				}
-				if (i == matchedIndices[matchPos]) {
+				if (i == matchedIndices[matchPos].first) {
 					TexIdKey key{};
 					std::memcpy(&key.a, entryHdr + 0, 4);
 					std::memcpy(&key.b, entryHdr + 4, 4);
 					std::memcpy(&key.c, entryHdr + 8, 4);
-					a_outKeys.push_back(key);
+					a_outKeys.push_back(ProtectedScanEntry{ key, matchedIndices[matchPos].second });
 					++matchPos;
 					if (matchPos >= matchedIndices.size()) {
 						break;
@@ -908,10 +985,10 @@ namespace STQC
 					return;
 				}
 
-				const std::filesystem::path dataDir = exePath.parent_path() / L"Data";
-				std::error_code             ec;
-				std::vector<TexIdKey> collected;
-				collected.reserve(8192);
+				const std::filesystem::path     dataDir = exePath.parent_path() / L"Data";
+				std::error_code                 ec;
+				std::vector<ProtectedScanEntry> collected;
+				collected.reserve(12288);
 				std::uint32_t scannedArchives = 0;
 
 				std::filesystem::directory_iterator it(dataDir, ec), end;
@@ -959,17 +1036,25 @@ namespace STQC
 				if (g_stopping.load(std::memory_order_acquire)) {
 					return;
 				}
-				std::uint32_t inserted = 0;
+				std::uint32_t insertedSignage = 0;
+				std::uint32_t insertedHero    = 0;
 				{
 					std::unique_lock lock{ g_protectedIdMutex };
 					g_protectedTexIds.reserve(g_protectedTexIds.size() + collected.size());
-					for (const auto& k : collected) {
-						if (g_protectedTexIds.insert(k).second) {
-							++inserted;
+					for (const auto& entry : collected) {
+						auto& slot = g_protectedTexIds[entry.key];
+						const std::uint8_t added = static_cast<std::uint8_t>(entry.flags & ~slot);
+						slot |= entry.flags;
+						if (added & kProtFlagSignage) {
+							++insertedSignage;
+						}
+						if (added & kProtFlagHero) {
+							++insertedHero;
 						}
 					}
 				}
-				g_scanProtectedIndexed.store(inserted, std::memory_order_release);
+				g_scanProtectedIndexed.store(insertedSignage, std::memory_order_release);
+				g_scanHeroIndexed.store(insertedHero, std::memory_order_release);
 				const auto earlyTagged = FinishEarlyBindings();
 
 				// Retroactively tag any BA2 metadata entries committed while the scan was running
@@ -978,21 +1063,25 @@ namespace STQC
 					std::unique_lock ba2Lock{ g_ba2MapMutex };
 					std::shared_lock protLock{ g_protectedIdMutex };
 					for (auto& [key, packed] : g_ba2MetaByTexId) {
-						if ((packed & kEntryProtectedBit) == 0 && g_protectedTexIds.contains(key)) {
-							packed |= kEntryProtectedBit;
-							++retroTagged;
+						if (const auto protIt = g_protectedTexIds.find(key); protIt != g_protectedTexIds.end()) {
+							const auto bits = ProtectedFlagsToEntryBits(protIt->second);
+							if ((packed & bits) != bits) {
+								packed |= bits;
+								++retroTagged;
+							}
 						}
 					}
 				}
 
 				const auto elapsed = NowMs() - t0;
 				REX::INFO(
-					"STQC Signage1K: scanned {} BA2 archives in {} ms (BA2 matches={}, loose DDS matches={}, new={}, early handles={}, retroTagged={}).",
+					"STQC PriorityTiers: scanned {} BA2 archives in {} ms (BA2 matches={}, loose DDS matches={}, newSignage={}, newHero={}, early handles={}, retroTagged={}).",
 					scannedArchives,
 					elapsed,
 					ba2Matches,
 					collected.size() - ba2Matches,
-					inserted,
+					insertedSignage,
+					insertedHero,
 					earlyTagged,
 					retroTagged);
 			} catch (const std::exception& e) {
@@ -1016,16 +1105,22 @@ namespace STQC
 			const bool offscreen = (a_cx & 0xFFFFu) == 0xFFFFu;
 			const auto tier = g_capTier.load(std::memory_order_relaxed);
 			const bool useCap = !offscreen && tier >= 0 && tier <= 2 && g_smartCapEnabled.load(std::memory_order_relaxed);
-			const auto packed = (allowNative || useCap) && a_handle < kMaxTrackedHandles ?
+			const auto packed = a_handle < kMaxTrackedHandles ?
 			                        g_texCapTable[a_handle].load(std::memory_order_relaxed) : 0u;
 			const auto purge = g_purgeBoost.load(std::memory_order_relaxed);
 			const auto panic = g_panicBoost.load(std::memory_order_relaxed) + purge;
+			const bool isValid = (packed & kEntryValidBit) != 0u;
+			const bool isHero  = isValid && ((packed & kEntryHeroBit) != 0u) &&
+			                     g_protectHeroTextures.load(std::memory_order_relaxed);
+			// Under mild watchdog relief (panic > 0, no Emergency Purge), Hero textures absorb
+			// 1 fewer mip step so 1st-person weapons, NPC faces, and ship cockpits yield last.
+			const std::int32_t effectivePanic = (purge == 0 && isHero && panic > 0) ? (panic - 1) : panic;
 
 			// Keep the game's requested mip (including the offscreen sentinel).
 			// Only temporary VRAM relief can reduce it, never a preset cap or offset.
-			if (allowNative && (packed & kEntryValidBit) && ((packed >> 25) & 3u) == 3u) {
+			if (allowNative && isValid && ((packed >> 25) & 3u) == 3u) {
 				const auto requested = static_cast<std::int32_t>(a_cx & 0xFFFFu);
-				return static_cast<std::uint32_t>(std::min(requested + panic, maxDeg));
+				return static_cast<std::uint32_t>(std::min(requested + effectivePanic, maxDeg));
 			}
 			if (offscreen) {
 				const std::int32_t warmMax = g_offscreenMaxDeg.load(std::memory_order_relaxed);
@@ -1036,21 +1131,35 @@ namespace STQC
 			}
 
 			std::int32_t desired = static_cast<std::int32_t>(a_cx & 0xFFFFu);
-			if (useCap && (packed & kEntryValidBit)) {
-				// Keep signage at 1K on Very Low, except during Emergency Purge.
-				const bool promoteSignage = purge == 0 && tier == 0 && (packed & kEntryProtectedBit) &&
+			if (useCap && isValid) {
+				// Priority Protection Tiers:
+				//  - Signage1K: keeps readable signage/kiosks/screens at 1K on Very Low (tier 0)
+				//  - Hero (weapons, NPC faces/eyes, ship cockpits): promotes to 1K on Very Low (tier 0)
+				//    and to 2K on Low (tier 1) while VRAM is healthy (panic == 0 && !highPressure).
+				//  Never exempts during Emergency Purge (purge > 0).
+				const bool promoteSignage = purge == 0 && tier == 0 && ((packed & kEntryProtectedBit) != 0u) &&
 				                            g_protectSignageOnVeryLow.load(std::memory_order_relaxed);
-				const std::int32_t effectiveTier = promoteSignage ? 1 : tier;
-				const std::int32_t capMin = static_cast<std::int32_t>((packed >> (effectiveTier * 8)) & 0xFFu);
-				if (promoteSignage && capMin < static_cast<std::int32_t>(packed & 0xFFu)) {
+				const bool promoteHero = purge == 0 && isHero &&
+				                         (tier == 0 || (tier == 1 && panic == 0 && !g_vramHighPressure.load(std::memory_order_relaxed)));
+				std::int32_t effectiveTier = tier;
+				if (promoteHero) {
+					effectiveTier = std::min<std::int32_t>(tier + 1, 2);
+				} else if (promoteSignage) {
+					effectiveTier = 1;
+				}
+				const std::int32_t capMin     = static_cast<std::int32_t>((packed >> (effectiveTier * 8)) & 0x7Fu);
+				const std::int32_t baseCapMin = static_cast<std::int32_t>((packed >> (tier * 8)) & 0x7Fu);
+				if (promoteHero && capMin < baseCapMin) {
+					g_heroPromotedHits.fetch_add(1, std::memory_order_relaxed);
+				} else if (promoteSignage && capMin < baseCapMin) {
 					g_signagePromotedHits.fetch_add(1, std::memory_order_relaxed);
 				}
-				desired = std::max(desired, capMin) + panic;
+				desired = std::max(desired, capMin) + effectivePanic;
 				return static_cast<std::uint32_t>(std::clamp(desired, 0, maxDeg));
 			}
 
 			// Uniform offset mode (Vanilla/High/Ultra, SmartCap disabled, or handle not yet seen)
-			desired += g_userDegradeOffset.load(std::memory_order_relaxed) + panic;
+			desired += g_userDegradeOffset.load(std::memory_order_relaxed) + effectivePanic;
 			return static_cast<std::uint32_t>(std::clamp(desired, 0, maxDeg));
 		}
 
@@ -1060,7 +1169,8 @@ namespace STQC
 		//    4K textures (`curDeg <= minDeg`, excess == 0) never steal the swap slot from blurry
 		//    close-up 1K/signage/world textures. Also gates donor-pair lock (`foundPair = 1`) on
 		//    actual donor eligibility (`curDeg < maxDeg && curDeg < 2 && maxDeg >= 2`), matching
-		//    0x142A492A0. Returns bits 0..7 = excess, bit 8 (0x100) = canDonate.
+		//    0x142A492A0, and shields protected Hero & Signage textures from being sacrificed as
+		//    donors while VRAM is not in panic. Returns bits 0..7 = excess, bit 8 (0x100) = canDonate.
 		std::uint32_t __fastcall ComputeSwapRebalanceCandidate(
 			std::uint32_t a_handle,
 			std::uint32_t a_curDeg,
@@ -1070,7 +1180,15 @@ namespace STQC
 			const std::uint32_t maxDeg    = a_maxDeg & 0xFFu;
 			const std::uint32_t minDeg    = ComputeSmartDegrade(a_handle, 0u, maxDeg);
 			const std::uint32_t excess    = (curDeg > minDeg) ? (curDeg - minDeg) : 0u;
-			const std::uint32_t canDonate = (curDeg < maxDeg && curDeg < 2u && maxDeg >= 2u) ? 0x100u : 0u;
+			bool shieldedDonor = false;
+			if (a_handle < kMaxTrackedHandles && g_panicBoost.load(std::memory_order_relaxed) == 0) {
+				const std::uint32_t packed = g_texCapTable[a_handle].load(std::memory_order_relaxed);
+				if ((packed & kEntryValidBit) != 0u) {
+					shieldedDonor = (((packed & kEntryHeroBit) != 0u) && g_protectHeroTextures.load(std::memory_order_relaxed)) ||
+					                (((packed & kEntryProtectedBit) != 0u) && g_protectSignageOnVeryLow.load(std::memory_order_relaxed));
+				}
+			}
+			const std::uint32_t canDonate = (!shieldedDonor && curDeg < maxDeg && curDeg < 2u && maxDeg >= 2u) ? 0x100u : 0u;
 			return (excess & 0xFFu) | canDonate;
 		}
 
@@ -4696,6 +4814,44 @@ namespace STQC
 			return true;
 		}
 
+		bool BindRebuildAnisoSamplers(std::uintptr_t a_base)
+		{
+			// Exact 24-byte prologue of RebuildGlobalAnisotropicSamplers(float maxAniso) @ 0x1429D6C80:
+			//   mov [rsp+8], rbx; push rbp; mov rbp, rsp; sub rsp, 70h;
+			//   vmovss xmm1, [rip+...]; vmovaps [rsp+60h], xmm6
+			static constexpr std::uint8_t kExpRebuildAniso[] = {
+				0x48, 0x89, 0x5C, 0x24, 0x08,
+				0x55,
+				0x48, 0x8B, 0xEC,
+				0x48, 0x83, 0xEC, 0x70,
+				0xC5, 0xFA, 0x6F, 0x0D, 0xDB, 0xEA, 0x52, 0x02,
+				0xC5, 0xF8, 0x29
+			};
+
+			const auto addr = a_base + kRvaRebuildAnisoSamplers;
+			if (!VerifyBytes(addr, kExpRebuildAniso)) {
+				REX::WARN("STQC: Starfield.exe signature mismatch for RebuildAnisoSamplers (0x{:X}) — AF updates will apply on next sampler build.", addr);
+				return false;
+			}
+
+			g_rebuildAnisoSamplers = reinterpret_cast<RebuildAnisoSamplersFn>(addr);
+			REX::INFO("STQC: Bound v3.2 RebuildAnisoSamplers @ 0x{:X} (enables live D3D12 anisotropic sampler updates).", addr);
+			return true;
+		}
+
+		bool CallRebuildAnisoSamplersSEH(float a_maxAniso) noexcept
+		{
+			if (!g_rebuildAnisoSamplers || !g_renderCorePtr || !*g_renderCorePtr) {
+				return false;
+			}
+			__try {
+				g_rebuildAnisoSamplers(a_maxAniso);
+				return true;
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				return false;
+			}
+		}
+
 		bool InstallRenderThreadPurgeHook(std::uintptr_t a_base)
 		{
 			// Verify all 8 Starfield.exe v1.16.244 signatures BEFORE patching or binding any pointer.
@@ -5434,6 +5590,7 @@ namespace STQC
 		(void)BindPendingEvictGuard(base);
 		(void)InstallDxgiBudgetSyncHook(base);
 		(void)BindDisplaySettingCallback(base);
+		(void)BindRebuildAnisoSamplers(base);
 		const bool rtPurgeOk = InstallRenderThreadPurgeHook(base);
 
 		g_smartCapHooksInstalled.store(capOk, std::memory_order_release);
@@ -5513,7 +5670,8 @@ namespace STQC
 		bool         a_smartCapEnabled,
 		bool         a_protectSignageOnVeryLow,
 		bool         a_allowWarmOffscreenCache,
-		std::int32_t a_largeTextureMode) noexcept
+		std::int32_t a_largeTextureMode,
+		bool         a_protectHeroTextures) noexcept
 	{
 		if (a_largeTextureMode != 0 && (!g_smartCapHooksInstalled.load(std::memory_order_acquire) || !AreDegradeHooksActive())) {
 			REX::WARN("STQC: 4K+ override unavailable without texture metadata and mip hooks.");
@@ -5527,6 +5685,7 @@ namespace STQC
 		g_userDegradeOffset.store(std::clamp(a_fallbackOffset, -3, 6), std::memory_order_relaxed);
 		g_smartCapEnabled.store(a_smartCapEnabled, std::memory_order_relaxed);
 		g_protectSignageOnVeryLow.store(a_protectSignageOnVeryLow, std::memory_order_relaxed);
+		g_protectHeroTextures.store(a_protectHeroTextures, std::memory_order_relaxed);
 		g_warmOffscreenRequested.store(a_allowWarmOffscreenCache, std::memory_order_relaxed);
 		if (!a_allowWarmOffscreenCache) {
 			g_offscreenMaxDeg.store(kOffscreenWarmOff, std::memory_order_relaxed);
@@ -5597,6 +5756,18 @@ namespace STQC
 		return UpdateMenuUpscalerLocked(a_mode == 1 || (a_mode == 2 && GetCachedDlssRuntimeInfo().NeedsOverrideProtection()));
 	}
 
+	bool EngineHooks::RebuildAnisotropicSamplers(float a_maxAniso) noexcept
+	{
+		return CallRebuildAnisoSamplersSEH(std::clamp(a_maxAniso, 1.0f, 16.0f));
+	}
+
+	std::uint64_t EngineHooks::GetTotalSystemRamMB() noexcept
+	{
+		MEMORYSTATUSEX ms{};
+		ms.dwLength = sizeof(ms);
+		return GlobalMemoryStatusEx(&ms) ? (ms.ullTotalPhys / (1024ULL * 1024ULL)) : 0ULL;
+	}
+
 	void EngineHooks::SetPurgeConfig(std::int32_t a_vkCode, bool a_autoOnLockup, std::int32_t a_dlssStrategy) noexcept
 	{
 		g_purgeHotkeyVK.store(std::clamp<std::int32_t>(a_vkCode, 0, 255), std::memory_order_relaxed);
@@ -5646,6 +5817,7 @@ namespace STQC
 		std::uint32_t       ba2Count       = 0;
 		std::uint32_t       ddsCount       = 0;
 		std::uint32_t       protectedCount = 0;
+		std::uint32_t       heroCount      = 0;
 
 		for (std::uint32_t i = 0; i < limit; ++i) {
 			const std::uint32_t packed = g_texCapTable[i].load(std::memory_order_relaxed);
@@ -5660,6 +5832,9 @@ namespace STQC
 				++ddsCount;
 			}
 			const std::uint32_t cd = (packed >> 29) & 7u;
+			if ((packed & kEntryHeroBit) != 0) {
+				++heroCount;
+			}
 			if ((packed & kEntryProtectedBit) != 0) {
 				++protectedCount;
 				if (cd < 7u) {
@@ -5670,9 +5845,11 @@ namespace STQC
 			}
 		}
 
-		const std::uint32_t total      = ba2Count + ddsCount;
-		const std::uint32_t indexed    = g_scanProtectedIndexed.load(std::memory_order_relaxed) +
-		                                 g_runtimeProtectedIndexed.load(std::memory_order_relaxed);
+		const std::uint32_t total       = ba2Count + ddsCount;
+		const std::uint32_t indexed     = g_scanProtectedIndexed.load(std::memory_order_relaxed) +
+		                                  g_runtimeProtectedIndexed.load(std::memory_order_relaxed);
+		const std::uint32_t heroIndexed = g_scanHeroIndexed.load(std::memory_order_relaxed) +
+		                                  g_runtimeHeroIndexed.load(std::memory_order_relaxed);
 		const std::int32_t  tier       = g_capTier.load(std::memory_order_relaxed);
 		const bool          signage1K  = g_protectSignageOnVeryLow.load(std::memory_order_relaxed);
 		const char*         tierName   =
@@ -5694,7 +5871,7 @@ namespace STQC
 		const char* gmPrioLabel = g_lastAppliedGmDemote.load(std::memory_order_relaxed) ? "LOW" : "NORM";
 
 		REX::INFO(
-			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | RAM ws={}MB priv={}MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebal=(blk={},clamp={}) | slSyncFree={} | dxgiSync=(b={},u={}) staleFix={} gmPrio={}({})",
+			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) hero={}/{} (hits={}) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | RAM ws={}MB priv={}MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebal=(blk={},clamp={}) | slSyncFree={} | dxgiSync=(b={},u={}) staleFix={} gmPrio={}({})",
 			Version::DISPLAY,
 			a_reason,
 			total,
@@ -5707,6 +5884,9 @@ namespace STQC
 			protectedCount,
 			indexed,
 			g_signagePromotedHits.load(std::memory_order_relaxed),
+			heroCount,
+			heroIndexed,
+			g_heroPromotedHits.load(std::memory_order_relaxed),
 			worldDeg[0],
 			worldDeg[1],
 			worldDeg[2],

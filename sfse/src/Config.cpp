@@ -258,6 +258,16 @@ namespace STQC
 						loaded.enableSmartPixelCap = ParseBool(val, loaded.enableSmartPixelCap);
 					} else if (key == "bprotectsignageonverylow") {
 						loaded.protectSignageOnVeryLow = ParseBool(val, loaded.protectSignageOnVeryLow);
+					} else if (key == "bprotectherotextures") {
+						loaded.protectHeroTextures = ParseBool(val, loaded.protectHeroTextures);
+					} else if (key == "bupscalerawaremipbias") {
+						loaded.upscalerAwareMipBias = ParseBool(val, loaded.upscalerAwareMipBias);
+					} else if (key == "iforceanisotropic") {
+						loaded.forceAnisotropic = ParseInt(val, loaded.forceAnisotropic, 0, 16);
+					} else if (key == "bforcelayeredanisotropic") {
+						loaded.forceLayeredAnisotropic = ParseBool(val, loaded.forceLayeredAnisotropic);
+					} else if (key == "ilooseddsstagingcache") {
+						loaded.looseDdsStagingCache = ParseInt(val, loaded.looseDdsStagingCache, 0, 2);
 					} else if (key == "ikeepupscalerinmenus" || key == "bkeepupscalerinmenus") {
 						loaded.keepUpscalerInMenus = ParseKeepUpscalerMode(val, loaded.keepUpscalerInMenus);
 					} else if (key == "ipurgehotkeyvk") {
@@ -294,12 +304,17 @@ namespace STQC
 		}
 
 		REX::INFO(
-			"STQC: Loaded config from '{}' (enabled={}, autoSave={}, smartCap={}, protectSignage={}, keepUpscaler={}, menuLagFix={}({}ms), vramWatchdog={}({}ms), purgeVK=0x{:X}, autoPurge={}, purgeDlssStrat={}, freezeSampler={}, quality={}, speed={}, vramPolicy={}, mipBias={}, largeTextureOverride={})",
+			"STQC: Loaded config from '{}' (enabled={}, autoSave={}, smartCap={}, protectSignage={}, protectHero={}, smartMipBias={}, forceAF={}x(layered={}), ddsCache={}, keepUpscaler={}, menuLagFix={}({}ms), vramWatchdog={}({}ms), purgeVK=0x{:X}, autoPurge={}, purgeDlssStrat={}, freezeSampler={}, quality={}, speed={}, vramPolicy={}, mipBias={}, largeTextureOverride={})",
 			PathToUtf8(iniPath),
 			loaded.enabled,
 			loaded.autoSaveFromMenu,
 			loaded.enableSmartPixelCap,
 			loaded.protectSignageOnVeryLow,
+			loaded.protectHeroTextures,
+			loaded.upscalerAwareMipBias,
+			loaded.forceAnisotropic,
+			loaded.forceLayeredAnisotropic,
+			loaded.looseDdsStagingCache,
 			loaded.keepUpscalerInMenus,
 			loaded.enableMenuLagFix,
 			loaded.menuLagCooldownMs,
@@ -347,6 +362,16 @@ namespace STQC
 		    << "bEnableSmartPixelCap = " << (snap.enableSmartPixelCap ? 1 : 0) << "\n"
 		    << "; Protect Signage/Kiosks/Billboards/Posters/Screens on Very Low (keeps 1K quality)\n"
 		    << "bProtectSignageOnVeryLow = " << (snap.protectSignageOnVeryLow ? 1 : 0) << "\n"
+		    << "; Protect Hero textures (1st-person weapons, NPC faces/eyes, ship cockpits) against aggressive caps\n"
+		    << "bProtectHeroTextures = " << (snap.protectHeroTextures ? 1 : 0) << "\n"
+		    << "; Clamp negative MipBias automatically on low upscaler render scales to prevent DLSS/FSR/XeSS shimmer\n"
+		    << "bUpscalerAwareMipBias = " << (snap.upscalerAwareMipBias ? 1 : 0) << "\n"
+		    << "; Force Anisotropic Filtering (0=Game Default, 1..16=Enforce fMaxAnisotropy + live sampler rebuild)\n"
+		    << "iForceAnisotropic = " << snap.forceAnisotropic << "\n"
+		    << "; Force Anisotropic Filtering on all layered material samplers (fixes blurry oblique floors/terrain)\n"
+		    << "bForceLayeredAnisotropic = " << (snap.forceLayeredAnisotropic ? 1 : 0) << "\n"
+		    << "; Loose .DDS CPU staging buffer cache (0=Auto [Default], 1=Off/Save RAM, 2=On/Fast RAM Cache)\n"
+		    << "iLooseDdsStagingCache = " << snap.looseDdsStagingCache << "\n"
 		    << "; Keep upscaler active in menus (0=Off/Vanilla native previews, 1=Always On, 2=Auto for all temporal upscalers DLSS/FSR2/FSR3/XeSS/OptiScaler [Default])\n"
 		    << "iKeepUpscalerInMenus = " << snap.keepUpscalerInMenus << "\n"
 		    << "; Surgical MenuDecayFix: restores Bethesda's missing bMenuOpen check on SortLODs textures\n"

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Quality Protection, Filtering & Loose DDS Residency (P2)
+
+- **Hero Priority Protection Tiers (`bProtectHeroTextures = 1`):** Extended STQC's zero-overhead lock-free handle bitmask (`kEntryHeroBit`) and BA2/loose-DDS scanner to classify high-visibility focal textures — first-person/character weapons (`textures/weapons/`), NPC & player faces/heads/eyes (`facecustomization`, `facegen`, `actors/.../faces|eyes|head`), and ship cockpits (`cockpit`).
+  - Promotes Hero textures to **1K** on Very Low (`512px`) and **2K** on Low (`1K`, while VRAM is healthy `<85%` and `panic == 0`), bumping `uiStreamMaximumSize:Textures` automatically so protected tiers aren't truncated.
+  - Shields both Hero and Signage textures from being picked as Swap-Mode donors (`0x142A4916A`) while not in VRAM panic, and gives Hero textures `-1` step tolerance under mild watchdog relief (`purge == 0`) so weapons, faces, and cockpits yield last.
+- **Texture Clarity & Filtering (`bUpscalerAwareMipBias = 1`, `iForceAnisotropic = 16`, `bForceLayeredAnisotropic = 1`):**
+  - Added upscaler-aware MipBias clamping using `fRenderResolutionScaleFactor:Display`: when DLSS/FSR2/FSR3/XeSS renders below native scale, clamps negative `fMipBiasOffset:Display` so total effective bias (`log2(renderScale) + offset`) stays `>= -1.50`, preventing temporal shimmering on Performance/Ultra Performance modes while keeping Quality/DLAA untouched.
+  - Enforces `fMaxAnisotropy:Display` (with live D3D12 global anisotropic sampler rebuild via verified `0x1429D6C80`) and `bLayeredMaterialAllSamplersForceUseAnisotropic:Display = 1`, eliminating blurry oblique layered floors, terrain, and ship hulls at virtually zero GPU/VRAM cost.
+- **Loose `.DDS` Dynamic Residency & Staging Buffer Management (`iLooseDdsStagingCache = 0`):**
+  - Enforces `bDynamicResidency:Textures = 1` and `uiDynResMinimumSize:Textures = 262144` (512×512) so modded loose `.dds` textures participate in dynamic mip eviction instead of pinning full 4K permanently in VRAM.
+  - Scales `uiMinimumTextureGPUSize:Textures` by VRAM policy (`64 KB` Conservative/Safe, `128 KB` Aggressive, `256 KB` High VRAM 16 GB+, `512 KB` Ignore Limit) and manages `bCacheStagingBuffer:Textures` (`Auto`: frees CPU staging buffers after GPU upload on 4–8 GB VRAM policies or `<24 GB` RAM to save gigabytes of Private RAM on heavy loose-DDS modlists, verified in `0x1428FCB00` to reload cleanly from disk on upgrade).
+
 ### Core Engine Sync (P1)
 
 - **Instant DXGI Budget Sync (`0x14291D7F2` -> `0x1429D3B40`):** Eliminated two native VRAM budget blind spots in `GPUBudgetManager::Update` — Starfield's 10 MB/frame slew-rate cap on `0x1461FAD08` (50–60 frames of lag after sudden DXGI budget drops) and D3D12MA's 30-allocation refresh delay for external VRAM spikes (DLSS-G, Streamline, DWM). Downward budget drops and external usage spikes (`>= 64 MB`) now sync immediately into the engine's budget state while upward recovery remains smoothly damped.

@@ -46,6 +46,16 @@ namespace STQC
 		float         upgradeTargetPercent{ 0.78f };     // fTextureLODScreenSizeUpgradeTargetPercent:Textures (vanilla 0.65)
 		float         textureProcessTimeMs{ 2.5f };      // fTextureProcessTime:Textures (vanilla 2.0 ms QPC upload cutoff)
 
+		// v3.2 P2: Loose .DDS DynamicResidency & Staging Buffer policy
+		bool          dynamicResidency{ true };           // bDynamicResidency:Textures
+		std::uint32_t dynResMinimumSizePixels{ 262144 };  // uiDynResMinimumSize:Textures (512 * 512)
+		std::uint32_t minimumTextureGpuSizeBytes{ 65536 };// uiMinimumTextureGPUSize:Textures (64 KB .. 512 KB)
+		bool          cacheStagingBuffer{ false };        // bCacheStagingBuffer:Textures
+
+		// v3.2 P2: Texture Clarity & Filtering
+		float maxAnisotropy{ 16.0f };                     // 0 = untouched, 1..16 = fMaxAnisotropy:Display + live rebuild
+		bool  forceLayeredAnisotropic{ true };            // bLayeredMaterialAllSamplersForceUseAnisotropic:Display
+
 		bool  mipBiasEnabled{ true };
 		float mipBiasOffset{ -0.25f };
 	};

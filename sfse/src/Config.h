@@ -65,6 +65,30 @@ namespace STQC
 		// Presets above 1K (Medium 2K, High 4K Safe, Ultra 4K+) continue scaling up normally.
 		bool protectSignageOnVeryLow{ true };
 
+		// v3.2 P2 Hero Priority Protection Tiers:
+		// Protects 1st-person weapons, NPC/player faces & eyes, and ship cockpits against
+		// aggressive mip caps (promotes to 1K on Very Low, 2K on Low while VRAM is healthy),
+		// shields them from Swap-Mode donor eviction, and resists the first +1 watchdog relief step.
+		bool protectHeroTextures{ true };
+
+		// v3.2 P2 Texture Clarity & Filtering:
+		//  - upscalerAwareMipBias: prevents temporal shimmer when DLSS/FSR/XeSS render scale is low
+		//    by clamping total effective bias (log2(renderScale) + fMipBiasOffset) >= -1.50.
+		//  - forceAnisotropic: 0 = leave game setting untouched, 1..16 = enforce fMaxAnisotropy:Display
+		//    and live-rebuild Starfield's global anisotropic D3D12 samplers.
+		//  - forceLayeredAnisotropic: enforces bLayeredMaterialAllSamplersForceUseAnisotropic:Display=1
+		//    so oblique layered floors, terrain, and ship hulls stay crisp.
+		bool         upscalerAwareMipBias{ true };
+		std::int32_t forceAnisotropic{ 16 };
+		bool         forceLayeredAnisotropic{ true };
+
+		// v3.2 P2 Loose .DDS Staging Cache policy (bCacheStagingBuffer:Textures):
+		//   0 = Auto [Default]: off on <=8 GB VRAM policy or <24 GB system RAM (saves GBs of RAM),
+		//       on for Aggressive/High VRAM policies on >=24 GB RAM systems.
+		//   1 = Off (always free CPU staging buffer after GPU upload; saves RAM on loose DDS packs)
+		//   2 = On  (keep CPU staging buffer cached in RAM for instant loose DDS re-upgrades)
+		std::int32_t looseDdsStagingCache{ 0 };
+
 		// v3.0.0NV Keep Upscaler Active in Menus (0=Off/Vanilla, 1=Always On, 2=Auto [Default]):
 		//   0 = Vanilla bTempMenusCanDisableUpscalers=1 (crisp 100% native 3D menu previews)
 		//   1 = Always keep upscaler active in menus (bTempMenusCanDisableUpscalers=0)

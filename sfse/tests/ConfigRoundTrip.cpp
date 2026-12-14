@@ -22,6 +22,7 @@ int main()
 		std::ofstream file(ini, std::ios::binary);
 		file << "\xEF\xBB\xBF[General]\n"
 		        "bDebugLog=0\niMenuLagCooldownMs=010\niPurgeHotkeyVK=0x7B\n"
+		        "bProtectHeroTextures=0\niForceAnisotropic=8\niLooseDdsStagingCache=1\n"
 		        "[TextureQuality]\niTextureQuality=4junk\niMipBias=09\n";
 		if (!file) {
 			return 1;
@@ -32,6 +33,8 @@ int main()
 	config.Load();
 	const auto first = config.GetSnapshot();
 	bool ok = !first.debugLog && first.menuLagCooldownMs == 10 && first.purgeHotkeyVK == 123 &&
+	          !first.protectHeroTextures && first.upscalerAwareMipBias && first.forceAnisotropic == 8 &&
+	          first.forceLayeredAnisotropic && first.looseDdsStagingCache == 1 &&
 	          first.textureQuality == 2 && first.mipBias == 4 && first.largeTextureOverride == 1;
 
 	ok = config.UpdateFromGameplayOptions(-1, -1, -1, -1, 0) && ok;
@@ -52,6 +55,8 @@ int main()
 	config.Load();
 	const auto last = config.GetSnapshot();
 	ok = ok && saved && fs::equivalent(ini, link) && !last.debugLog &&
+	     !last.protectHeroTextures && last.upscalerAwareMipBias && last.forceAnisotropic == 8 &&
+	     last.forceLayeredAnisotropic && last.looseDdsStagingCache == 1 &&
 	     last.textureQuality == 4 && last.streamingSpeed == 3 && last.vramPolicy == 2 && last.mipBias == 1 &&
 	     last.largeTextureOverride == 0;
 

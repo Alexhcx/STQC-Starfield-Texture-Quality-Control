@@ -20,6 +20,8 @@
 #include "EngineHooks.h"
 #include "EngineSettings.h"
 
+#include <cmath>
+
 namespace STQC
 {
 	namespace
@@ -94,11 +96,11 @@ namespace STQC
 			p.upgradeTargetPercent    = 0.65f;
 			break;
 
-		case 1:  // Very Low (512px Smart Cap / 4 GB VRAM) — caps >512px to 512px, keeps signage/kiosks at 1K
+		case 1:  // Very Low (512px Smart Cap / 4 GB VRAM) — caps >512px to 512px, keeps signage/hero at 1K
 			p.presetName              = "Very Low (512px Smart Cap / 4 GB)";
 			p.limitStreamer           = false;
-			p.streamMaximumSizePixels = (a_settings.enableSmartPixelCap && a_settings.protectSignageOnVeryLow)
-			                                ? 1048576u   // 1024 * 1024 so protected 1K signage/kiosks are never truncated
+			p.streamMaximumSizePixels = (a_settings.enableSmartPixelCap && (a_settings.protectSignageOnVeryLow || a_settings.protectHeroTextures))
+			                                ? 1048576u   // 1024 * 1024 so protected 1K signage/hero textures are never truncated
 			                                : 262144u;   // 512 * 512
 			p.defaultDegradeLevel     = 3;
 			p.smartCapTier            = 0;
@@ -114,11 +116,13 @@ namespace STQC
 			p.upgradeTargetPercent   = 0.72f;
 			break;
 
-		case 2:  // Low (1K Smart Cap / 6-8 GB VRAM) [Default] — caps >1K to 1K, keeps <=1K native Mip 0
+		case 2:  // Low (1K Smart Cap / 6-8 GB VRAM) [Default] — caps >1K to 1K, keeps <=1K native Mip 0 & Hero 2K
 		default:
 			p.presetName              = "Low (1K Smart Cap / 6-8 GB Default)";
 			p.limitStreamer           = false;
-			p.streamMaximumSizePixels = 1048576;  // 1024 * 1024
+			p.streamMaximumSizePixels = (a_settings.enableSmartPixelCap && a_settings.protectHeroTextures)
+			                                ? 4194304u   // 2048 * 2048 so Hero textures (weapons/faces/cockpits) can promote to 2K
+			                                : 1048576u;  // 1024 * 1024
 			p.defaultDegradeLevel     = 2;
 			p.smartCapTier            = 1;
 			p.degradeOffset           = 2;
@@ -278,6 +282,39 @@ namespace STQC
 			p.textureProcessTimeMs = 2.0f;
 		}
 
+		// v3.2 P2: Loose .DDS DynamicResidency & Staging Buffer policy (verified at 0x142A08CE0/0x1428FCB00).
+		// Always enable DynamicResidency for >=512px loose .dds textures so modded loose textures
+		// participate in mip streaming instead of pinning full 4K permanently in VRAM.
+		p.dynamicResidency        = true;
+		p.dynResMinimumSizePixels = 262144u;  // 512 * 512
+		if (p.ignoreGPUBudget) {
+			p.minimumTextureGpuSizeBytes = 524288u;  // 512 KB floor for 24 GB+ Ignore Limit
+		} else if (p.underBudgetThresholdMB <= 640u && a_settings.textureQuality >= 4) {
+			p.minimumTextureGpuSizeBytes = 262144u;  // 256 KB floor (~512px warm) for 16 GB+ High VRAM
+		} else if (p.minimumFreeBudgetMB <= 384u) {
+			p.minimumTextureGpuSizeBytes = 131072u;  // 128 KB floor for 10-12 GB Aggressive / Vanilla
+		} else {
+			p.minimumTextureGpuSizeBytes = 65536u;   // 64 KB floor (~256px) for 4-8 GB Conservative/Safe
+		}
+		const std::int32_t ddsCacheMode = std::clamp(a_settings.looseDdsStagingCache, 0, 2);
+		if (ddsCacheMode == 1) {
+			p.cacheStagingBuffer = false;
+		} else if (ddsCacheMode == 2) {
+			p.cacheStagingBuffer = true;
+		} else {
+			// Auto: free CPU staging buffers after upload on 4-8 GB VRAM policies or <24 GB RAM
+			// (saves GBs of Private RAM for heavy loose .dds modlists; reloads cleanly from SSD).
+			const bool hasAbundantRam = EngineHooks::GetTotalSystemRamMB() >= 24576ULL;
+			const bool tightVram      = p.minimumFreeBudgetMB >= 768u;
+			p.cacheStagingBuffer      = hasAbundantRam && !tightVram;
+		}
+
+		// v3.2 P2: Texture Clarity & Filtering
+		p.maxAnisotropy           = (a_settings.forceAnisotropic > 0)
+		                                ? static_cast<float>(std::clamp(a_settings.forceAnisotropic, 1, 16))
+		                                : 0.0f;
+		p.forceLayeredAnisotropic = a_settings.forceLayeredAnisotropic;
+
 		// 4. Mipmap Sharpness / Bias (0..4; default 2 = -0.25)
 		p.mipBiasEnabled = true;
 		switch (std::clamp(a_settings.mipBias, 0, 4)) {
@@ -326,8 +363,39 @@ namespace STQC
 		const auto p   = ResolveProfile(a_settings);
 		const bool dbg = a_settings.debugLog;
 
+		// v3.1.1: Passive Upscaler/FG check + Universal Auto KeepUpscalerInMenus
+		// Read upscaler info before writing MipBias so Upscaler-Aware MipBias can clamp extreme
+		// negative offsets on aggressive DLSS/FSR/XeSS render scales (prevents temporal shimmer).
+		const auto         dlssInfo         = EngineHooks::GetCachedDlssRuntimeInfo();
+		const std::int32_t keepUpscalerMode = std::clamp(a_settings.keepUpscalerInMenus, 0, 2);
+		const bool upscalerKeptInMenus = EngineHooks::SetKeepUpscalerInMenusMode(keepUpscalerMode);
+
+		float effectiveMipBias = p.mipBiasOffset;
+		bool  mipBiasClamped   = false;
+		if (a_settings.upscalerAwareMipBias && dlssInfo.upscalingTech > 2u) {
+			const float renderScale = ReadEngineSettingHook<float>("fRenderResolutionScaleFactor:Display"sv, 1.0f);
+			if (renderScale >= 0.25f && renderScale < 0.99f) {
+				const float baseUpscalerBias = std::log2(renderScale);
+				const float minSafeOffset    = std::min(0.0f, -1.50f - baseUpscalerBias);
+				if (effectiveMipBias < minSafeOffset) {
+					effectiveMipBias = std::round(minSafeOffset * 20.0f) / 20.0f;
+					mipBiasClamped   = true;
+					if (dbg) {
+						REX::DEBUG(
+							"STQC: [UpscalerAwareMipBias] {} renderScale={:.2f} (baseBias={:+.2f}) -> clamped fMipBiasOffset {:+.2f} -> {:+.2f} (total {:+.2f} >= -1.50).",
+							dlssInfo.UpscalerName(),
+							renderScale,
+							baseUpscalerBias,
+							p.mipBiasOffset,
+							effectiveMipBias,
+							baseUpscalerBias + effectiveMipBias);
+					}
+				}
+			}
+		}
+
 		std::uint32_t ok    = 0;
-		constexpr std::uint32_t total = 21;
+		std::uint32_t total = 25;
 
 		ok += WriteSetting<bool>("bEnableTextureLODStreaming:LOD"sv, p.enableLODStreaming, dbg) ? 1 : 0;
 		ok += WriteSetting<bool>("bLimitStreamer:Textures"sv, p.limitStreamer, dbg) ? 1 : 0;
@@ -349,20 +417,33 @@ namespace STQC
 		ok += WriteSetting<float>("fTextureLODScreenSizeUpgradeTargetPercent:Textures"sv, p.upgradeTargetPercent, dbg) ? 1 : 0;
 		ok += WriteSetting<float>("fTextureProcessTime:Textures"sv, p.textureProcessTimeMs, dbg) ? 1 : 0;
 
+		// v3.2 P2: Loose .DDS DynamicResidency & Staging Buffer settings
+		ok += WriteSetting<bool>("bDynamicResidency:Textures"sv, p.dynamicResidency, dbg) ? 1 : 0;
+		ok += WriteSetting<std::uint32_t>("uiDynResMinimumSize:Textures"sv, p.dynResMinimumSizePixels, dbg) ? 1 : 0;
+		ok += WriteSetting<std::uint32_t>("uiMinimumTextureGPUSize:Textures"sv, p.minimumTextureGpuSizeBytes, dbg) ? 1 : 0;
+		ok += WriteSetting<bool>("bCacheStagingBuffer:Textures"sv, p.cacheStagingBuffer, dbg) ? 1 : 0;
+
 		ok += WriteSetting<bool>("bMipBiasEnabled:Display"sv, p.mipBiasEnabled, dbg) ? 1 : 0;
-		ok += WriteSetting<float>("fMipBiasOffset:Display"sv, p.mipBiasOffset, dbg) ? 1 : 0;
+		ok += WriteSetting<float>("fMipBiasOffset:Display"sv, effectiveMipBias, dbg) ? 1 : 0;
 
-		// v3.1.1: Passive Upscaler/FG check + Universal Auto KeepUpscalerInMenus
-		//   0 = Off/Vanilla (bTempMenusCanDisableUpscalers=1, crisp 100% native 3D menu previews)
-		//   1 = Always On (forces bTempMenusCanDisableUpscalers=0)
-		//   2 = Auto [Default]: enforces bTempMenusCanDisableUpscalers=0 whenever any temporal
-		//       upscaler (DLSS/FSR2/FSR3/XeSS/OptiScaler) or Frame Generation is active, eliminating
-		//       post-menu context churn (and libxess.dll v1.2 VRAM leaks); also monitored in gameplay.
-		const auto         dlssInfo         = EngineHooks::GetCachedDlssRuntimeInfo();
-		const std::int32_t keepUpscalerMode = std::clamp(a_settings.keepUpscalerInMenus, 0, 2);
-		const bool upscalerKeptInMenus = EngineHooks::SetKeepUpscalerInMenusMode(keepUpscalerMode);
+		// v3.2 P2: Optional Anisotropic Filtering & Layered Material AF enforcement
+		bool anisoRebuilt = false;
+		if (p.maxAnisotropy > 0.0f) {
+			++total;
+			const float prevAniso = ReadEngineSettingHook<float>("fMaxAnisotropy:Display"sv, 0.0f);
+			if (WriteSetting<float>("fMaxAnisotropy:Display"sv, p.maxAnisotropy, dbg)) {
+				++ok;
+				if (std::abs(prevAniso - p.maxAnisotropy) > 0.01f) {
+					anisoRebuilt = EngineHooks::RebuildAnisotropicSamplers(p.maxAnisotropy);
+				}
+			}
+		}
+		if (p.forceLayeredAnisotropic) {
+			++total;
+			ok += WriteSetting<bool>("bLayeredMaterialAllSamplersForceUseAnisotropic:Display"sv, true, dbg) ? 1 : 0;
+		}
 
-		// Update live native hooks (v3.0.1NV SmartCap + Signage 1K + High-VRAM WarmCache + MenuDecayFix + Watchdog + Ordered DLSS Purge)
+		// Update live native hooks (v3.2 SmartCap + Priority Tiers + High-VRAM WarmCache + MenuDecayFix + Watchdog + Ordered DLSS Purge)
 		const bool allowWarmOffscreenCache =
 			!p.ignoreGPUBudget &&
 			a_settings.textureQuality >= 4 &&
@@ -373,7 +454,8 @@ namespace STQC
 			a_settings.enableSmartPixelCap,
 			a_settings.protectSignageOnVeryLow,
 			allowWarmOffscreenCache,
-			a_settings.largeTextureOverride);
+			a_settings.largeTextureOverride,
+			a_settings.protectHeroTextures);
 		EngineHooks::SetMenuLagFixConfig(
 			a_settings.enableMenuLagFix,
 			static_cast<std::uint32_t>(std::clamp(a_settings.menuLagCooldownMs, 0, 5000)),
@@ -398,7 +480,7 @@ namespace STQC
 			(keepUpscalerMode == 1) ? "always:ON" : "off";
 
 		REX::INFO(
-			"STQC: Applied [{}] ({}) -> {}/{} settings | smartCap={} (tier={}, signage1K={}, fallbackOff={:+d}, warmCache={}, hooks={}), keepUpscalerInMenus={} (upscaler={}[{}], dlss={}.{}.{}, ovr={}, fg={}), purgeDlssStrat={}, menuFix={}({}ms), watchdog={}({}ms), defDeg={}, screenSize=[{:.4f}, {:.4f}, {:.4f}, {:.4f}], lodDist=[{:.1f}, {:.1f}, {:.1f}, {:.1f}], speed=+{}/-{} MB (procTime={:.1f}ms), ignoreBudget={}, free/under={}/{} MB (upgTarget={:.2f}), mipBias={:+.2f}",
+			"STQC: Applied [{}] ({}) -> {}/{} settings | smartCap={} (tier={}, signage1K={}, heroProt={}, fallbackOff={:+d}, warmCache={}, hooks={}), keepUpscalerInMenus={} (upscaler={}[{}], dlss={}.{}.{}, ovr={}, fg={}), purgeDlssStrat={}, menuFix={}({}ms), watchdog={}({}ms), defDeg={}, screenSize=[{:.4f}, {:.4f}, {:.4f}, {:.4f}], lodDist=[{:.1f}, {:.1f}, {:.1f}, {:.1f}], speed=+{}/-{} MB (procTime={:.1f}ms), ignoreBudget={}, free/under={}/{} MB (upgTarget={:.2f}), ddsRes=(dyn={},minGpu={}KB,cache={}), af={:.0f}x(rebuilt={},layered={}), mipBias={:+.2f}{}",
 			p.presetName,
 			a_reason,
 			ok,
@@ -406,6 +488,7 @@ namespace STQC
 			EngineHooks::AreSmartCapHooksActive(),
 			p.smartCapTier,
 			a_settings.protectSignageOnVeryLow,
+			a_settings.protectHeroTextures,
 			p.degradeOffset,
 			allowWarmOffscreenCache,
 			EngineHooks::AreDegradeHooksActive(),
@@ -438,7 +521,14 @@ namespace STQC
 			p.minimumFreeBudgetMB,
 			p.underBudgetThresholdMB,
 			p.upgradeTargetPercent,
-			p.mipBiasOffset);
+			p.dynamicResidency,
+			p.minimumTextureGpuSizeBytes / 1024u,
+			p.cacheStagingBuffer,
+			p.maxAnisotropy,
+			anisoRebuilt,
+			p.forceLayeredAnisotropic,
+			effectiveMipBias,
+			mipBiasClamped ? "[upscaler-clamped]" : "");
 
 		if (dbg && EngineHooks::AreSmartCapHooksActive()) {
 			EngineHooks::LogSmartCapStats(a_reason);

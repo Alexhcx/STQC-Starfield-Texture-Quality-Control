@@ -129,7 +129,8 @@ namespace STQC
 			bool         a_smartCapEnabled,
 			bool         a_protectSignageOnVeryLow,
 			bool         a_allowWarmOffscreenCache = false,
-			std::int32_t a_largeTextureMode = 0) noexcept;
+			std::int32_t a_largeTextureMode = 0,
+			bool         a_protectHeroTextures = true) noexcept;
 
 		// Configures the integrated Menu Decay Fix (or legacy PauseMenu fallback if surgical hook didn't match).
 		static void SetMenuLagFixConfig(bool a_enabled, std::uint32_t a_cooldownMs, bool a_debugLog) noexcept;
@@ -141,6 +142,8 @@ namespace STQC
 		static std::uint32_t ApplyStreamingBudget(const EngineTextureProfile& a_profile) noexcept;
 		static void RestoreMemoryPosturingIfNeeded() noexcept;
 		static bool SetKeepUpscalerInMenusMode(std::int32_t a_mode) noexcept;
+		static bool RebuildAnisotropicSamplers(float a_maxAniso) noexcept;
+		[[nodiscard]] static std::uint64_t GetTotalSystemRamMB() noexcept;
 
 		// Configures Emergency GPU/VRAM/RenderGraph/Upscaler Purge (manual VK hotkey, auto-lockup, DLSS strategy).
 		static void SetPurgeConfig(std::int32_t a_vkCode, bool a_autoOnLockup, std::int32_t a_dlssStrategy = 1) noexcept;
