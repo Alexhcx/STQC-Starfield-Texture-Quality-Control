@@ -78,6 +78,9 @@ namespace STQC
 		constexpr std::uintptr_t kRvaCalc2Clamp         = 0x02A489EB;  // 19 bytes (DegradeLevel_Calc2)
 		constexpr std::uintptr_t kRvaCalc2EarlyBreak    = 0x02A48AD3;  // 5 bytes  (41 3B CC 7D 3D: cmp ecx, r12d; jge break)
 		constexpr std::uintptr_t kRvaCalc3Clamp         = 0x02A48D82;  // 24 bytes (DegradeLevel_Calc3)
+		constexpr std::uintptr_t kRvaSwapRebalanceFn    = 0x02A48FE0;  // 24 bytes (Swap-mode close-up texture rebalancer prologue)
+		constexpr std::uintptr_t kRvaSwapRebalanceSite  = 0x02A4959F;  // 34 bytes (0x142A49590 SwapMode/decreaseBudget check + call)
+		constexpr std::uintptr_t kRvaSwapRebalanceCall  = 0x02A495BC;  // 5 bytes  (E8 1F FA FF FF -> 0x142A48FE0)
 		constexpr std::uintptr_t kRvaTickThunk          = 0x02A4C250;  // 9 bytes  (add rcx, 10h; jmp 0x142A4BAE0)
 		constexpr std::uintptr_t kRvaTickThunkJmp       = 0x02A4C254;  // 5 bytes  (E9 87 F8 FF FF)
 		constexpr std::uintptr_t kRvaBA2CommitCall      = 0x024C2318;  // 5 bytes  (E8 43 8C 43 00 -> 0x1428FAF60)
@@ -203,6 +206,13 @@ namespace STQC
 		std::atomic<std::int32_t>  g_panicBoost{ 0 };
 		std::atomic<std::int32_t>  g_purgeBoost{ 0 };
 		std::atomic<bool>          g_watchdogSuspendedIgnoreBudget{ false };
+		bool                       g_restoreMemoryPosturing{ false };  // g_purgeMutex; restore only if STQC disabled it
+
+		// Swap-Mode Rebalancer guard (0x142A495BC -> 0x142A48FE0)
+		using SwapModeRebalanceFn = void(__fastcall*)(void* a_self, void* a_lodState);
+		SwapModeRebalanceFn        g_origSwapModeRebalance = nullptr;
+		std::atomic<bool>          g_swapRebalanceHookInstalled{ false };
+		std::atomic<std::uint64_t> g_swapRebalanceBlocked{ 0 };
 
 		// v3.0.1NV Emergency GPU/VRAM/RenderGraph/Upscaler Purge state machine (hotkey + auto-lockup)
 		enum class PurgeStage : std::uint8_t
@@ -1701,11 +1711,54 @@ namespace STQC
 			}
 		}
 
+		[[nodiscard]] bool BlockAllocatorNeedsResidencyBoostSEH(
+			const std::uint8_t* a_alloc,
+			std::uint32_t       a_targetPrio) noexcept
+		{
+			if (!a_alloc) {
+				return false;
+			}
+			bool              needsBoost = false;
+			StarfieldSpinlock lock{};
+			__try {
+				if (*reinterpret_cast<const std::uint32_t*>(a_alloc + 0x20) != 1u) {
+					return false;  // Only D3D12_HEAP_TYPE_DEFAULT (LOCAL VRAM)
+				}
+				if (a_alloc[0xCA] != 0) {
+					if (!g_spinlockAcquire) {
+						return false;
+					}
+					lock.Lock(const_cast<std::uint8_t*>(a_alloc + 0x50));
+				}
+				const auto* begin = *reinterpret_cast<const std::uint8_t* const*>(a_alloc + 0x00);
+				const auto* end   = *reinterpret_cast<const std::uint8_t* const*>(a_alloc + 0x08);
+				if (begin && end > begin) {
+					const auto count = static_cast<std::size_t>(end - begin) / 0x20u;
+					if (count <= 2048u) {
+						for (std::size_t i = 0; i < count; ++i) {
+							const auto* slab     = begin + i * 0x20u;
+							const auto* d3dAlloc = *reinterpret_cast<const std::uint8_t* const*>(slab + 0x08);
+							if (d3dAlloc && *reinterpret_cast<const std::uint32_t*>(slab + 0x18) < a_targetPrio) {
+								needsBoost = true;
+								break;
+							}
+						}
+					}
+				}
+				lock.Unlock();
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				lock.Unlock();
+				return false;
+			}
+			return needsBoost;
+		}
+
 		void BoostHotSlabsResidencySEH() noexcept
 		{
 			if (!g_renderCorePtr || !g_blockSetResPrio) {
 				return;
 			}
+			constexpr std::uint32_t kHighPrio = 0xA0010000u;  // D3D12_RESIDENCY_PRIORITY_HIGH
 			StarfieldSpinlock slMapLock{};
 			__try {
 				const auto* renderCore = *g_renderCorePtr;
@@ -1718,7 +1771,10 @@ namespace STQC
 				}
 
 				// Elevate RenderGraph DEFAULT slabs to D3D12_RESIDENCY_PRIORITY_HIGH (0xA0010000).
-				// Starfield's 0x142AE2150 is an in-memory no-op if slab->prio is already >= HIGH.
+				// Starfield's 0x142AE2150 checks `slab->prio <= targetPrio` (`JA` skips only strictly
+				// greater), NOT `<`, so calling it when slabs are already HIGH heap-allocates two
+				// vectors and fires a kernel ID3D12Device1::SetResidencyPriority syscall every 5s.
+				// Pre-check slab->prio < HIGH so steady-state ticks make zero syscalls.
 				const auto* rgPoolPtr = *reinterpret_cast<const std::uint8_t* const* const*>(renderCore + 0xE0);
 				if (rgPoolPtr && *rgPoolPtr) {
 					const auto* rgPool  = *rgPoolPtr;
@@ -1733,8 +1789,8 @@ namespace STQC
 							const auto* wrapper = *reinterpret_cast<const std::uint8_t* const* const*>(entry + 0x08);
 							if (wrapper && *wrapper) {
 								const auto* holder = reinterpret_cast<std::uint8_t* const*>(*wrapper);
-								if (holder && *holder && *reinterpret_cast<const std::uint32_t*>((*holder) + 0x20) == 1u) {
-									g_blockSetResPrio(*holder, devWrap, 0xA0010000u);
+								if (holder && *holder && BlockAllocatorNeedsResidencyBoostSEH(*holder, kHighPrio)) {
+									g_blockSetResPrio(*holder, devWrap, kHighPrio);
 								}
 							}
 						}
@@ -1742,6 +1798,7 @@ namespace STQC
 				}
 
 				// Elevate Streamline DEFAULT slabs to D3D12_RESIDENCY_PRIORITY_HIGH (0xA0010000).
+				// Lock order matches EndOfFrameTrim (0x1429110C0): slMapLock -> alloc+0x50.
 				const auto* slMgrPtr = *reinterpret_cast<const std::uint8_t* const* const*>(renderCore + 0x180);
 				if (slMgrPtr && *slMgrPtr && g_spinlockAcquire && g_wakeByAddressSingle) {
 					const auto* slMap = (*slMgrPtr) + 0x50;
@@ -1755,8 +1812,8 @@ namespace STQC
 								continue;
 							}
 							const auto* holder = *reinterpret_cast<std::uint8_t* const* const*>(entry + 0x10);
-							if (holder && *holder && *reinterpret_cast<const std::uint32_t*>((*holder) + 0x20) == 1u) {
-								g_blockSetResPrio(*holder, devWrap, 0xA0010000u);
+							if (holder && *holder && BlockAllocatorNeedsResidencyBoostSEH(*holder, kHighPrio)) {
+								g_blockSetResPrio(*holder, devWrap, kHighPrio);
 							}
 						}
 					}
@@ -2101,6 +2158,44 @@ namespace STQC
 			}
 			if (g_watchdogSuspendedIgnoreBudget.exchange(false, std::memory_order_acq_rel)) {
 				WriteEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, true);
+			}
+		}
+
+		// GPUBudgetManager::Update (0x14291D6E0) overwrites uiMinimumFreeBudget:Textures every
+		// frame with 128/64/32 MB whenever bEnableMemoryPosturing:LOD != 0, silently defeating
+		// STQC's VRAM policies and Emergency Purge freeBudget overrides.
+		void DisableMemoryPosturingLocked(std::string_view a_context) noexcept
+		{
+			constexpr auto key = "bEnableMemoryPosturing:LOD"sv;
+			if (ReadEngineSettingHook<bool>(key, false) && WriteEngineSettingHook<bool>(key, false)) {
+				g_restoreMemoryPosturing = true;
+				REX::WARN(
+					"STQC: Disabled bEnableMemoryPosturing:LOD (was 1, {}) to prevent Starfield from overwriting uiMinimumFreeBudget:Textures every frame.",
+					a_context);
+			}
+		}
+
+		void __fastcall Hook_SwapModeRebalance(void* a_self, void* a_lodState)
+		{
+			const auto tier       = g_capTier.load(std::memory_order_relaxed);
+			const bool smartCapOn = g_smartCapEnabled.load(std::memory_order_relaxed) && tier >= 0 && tier <= 2;
+			const auto userOffset = g_userDegradeOffset.load(std::memory_order_relaxed);
+			const auto relief     = g_panicBoost.load(std::memory_order_relaxed) +
+			                        g_purgeBoost.load(std::memory_order_relaxed);
+
+			// Starfield's Swap-Mode Rebalancer (0x142A48FE0) inspects raw currentDegrade/maxDegrade
+			// without calling DegradeLevel_Calc1/2/3. Under SmartCap, positive degrade offsets,
+			// Watchdog panic, or Emergency Purge, it degrades close-up 1K/Signage textures to mip 2
+			// while upgrading capped 4K textures back to Mip 0 (ping-pong thrashing against Calc3).
+			// Skipping it leaves decreaseBudget intact so 0x142A49590 transitions directly into
+			// DegradeTextures (which obeys Calc3).
+			if (smartCapOn || userOffset > 0 || relief > 0) {
+				g_swapRebalanceBlocked.fetch_add(1u, std::memory_order_relaxed);
+				return;
+			}
+
+			if (g_origSwapModeRebalance) {
+				g_origSwapModeRebalance(a_self, a_lodState);
 			}
 		}
 
@@ -2867,6 +2962,7 @@ namespace STQC
 					g_purgeModifiedIgnoreBudget = true;
 				}
 			}
+			DisableMemoryPosturingLocked("EmergencyPurge"sv);
 			if (g_purgeOrigMinFreeBudget > 0u) {
 				if (WriteEngineSettingHook<std::uint32_t>("uiMinimumFreeBudget:Textures"sv, 0u)) {
 					g_purgeModifiedMinFree = true;
@@ -4169,8 +4265,17 @@ namespace STQC
 				0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B
 			};
 
-			// Body checks include both allocator calls to the same engine spinlock.
+			// Body checks include both allocator calls to the same engine spinlock,
+			// plus the slab+0x08 (d3dAlloc) and slab+0x18 (prio) checks in 0x142AE2150.
 			static constexpr std::uint8_t kPrioLock[] = { 0x48, 0x8B, 0xCB, 0xE8, 0xCB, 0x12, 0x84, 0xFD };
+			static constexpr std::uint8_t kPrioSlabCheck[] = {
+				0x49, 0x8B, 0x56, 0x08,                    // mov rdx, qword ptr [r14+8]
+				0x48, 0x85, 0xD2,                          // test rdx, rdx
+				0x0F, 0x84, 0x93, 0x00, 0x00, 0x00,        // jz 0x142AE2280
+				0x45, 0x39, 0x7E, 0x18,                    // cmp dword ptr [r14+18h], r15d
+				0x0F, 0x87, 0x89, 0x00, 0x00, 0x00,        // ja 0x142AE2280
+				0x45, 0x89, 0x7E, 0x18                     // mov dword ptr [r14+18h], r15d
+			};
 			static constexpr std::uint8_t kReleaseLock[] = { 0x48, 0x8B, 0xCB, 0xE8, 0x13, 0x11, 0x84, 0xFD };
 			static constexpr std::uint8_t kSpinLoop[] = { 0x8B, 0x03, 0x33, 0xFF, 0x90, 0x85, 0xC0, 0x74, 0xD9 };
 			static constexpr std::uint8_t kPoolBody[] = { 0x45, 0x33, 0xE4, 0x41, 0x8B, 0xDC, 0x48, 0x85, 0xD2, 0x74, 0x1E };
@@ -4187,6 +4292,7 @@ namespace STQC
 
 			if (!g_renderCorePtr ||
 			    !VerifyBytes(addrSetPrio + 0x3D, kPrioLock) ||
+			    !VerifyBytes(addrSetPrio + 0x90, kPrioSlabCheck) ||
 			    !VerifyBytes(addrRelEmpty + 0x35, kReleaseLock) ||
 			    !VerifyBytes(addrSpinAcquire + 0x2F, kSpinLoop) ||
 			    !VerifyBytes(addrRGPurge + 0x38, kPoolBody) ||
@@ -4233,6 +4339,48 @@ namespace STQC
 				addrRGPurge,
 				addrFlushQ,
 				g_wakeByAddressSingle != nullptr);
+			return true;
+		}
+
+		bool InstallSwapRebalanceHook(std::uintptr_t a_base)
+		{
+			// Verify Swap-Mode Rebalancer call site in 0x142A49590 (+0x0F..+0x30) and callee prologue (0x142A48FE0).
+			static constexpr std::uint8_t kExpCallSite[] = {
+				0x41, 0x80, 0xB8, 0x9C, 0x38, 0x00, 0x00, 0x00,  // cmp byte ptr [r8+389Ch], 0
+				0x49, 0x8B, 0xF9,                                // mov rdi, r9
+				0x49, 0x8B, 0xD8,                                // mov rbx, r8
+				0x74, 0x12,                                      // jz  +12h
+				0x49, 0x83, 0xB8, 0xB8, 0x38, 0x00, 0x00, 0x00,  // cmp qword ptr [r8+38B8h], 0
+				0x74, 0x08,                                      // jz  +08h
+				0x48, 0x8B, 0xD3,                                // mov rdx, rbx
+				0xE8, 0x1F, 0xFA, 0xFF, 0xFF                     // call 0x142A48FE0
+			};
+			static constexpr std::uint8_t kExpCallee[] = {
+				0x48, 0x89, 0x4C, 0x24, 0x08,                    // mov [rsp+8], rcx
+				0x55, 0x53, 0x56, 0x57,                          // push rbp; rbx; rsi; rdi
+				0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57,  // push r12..r15
+				0x48, 0x8B, 0xEC,                                // mov rbp, rsp
+				0x48, 0x83, 0xEC, 0x78                           // sub rsp, 78h
+			};
+			static_assert(kRvaSwapRebalanceCall == kRvaSwapRebalanceSite + sizeof(kExpCallSite) - 5);
+
+			const auto addrSite   = a_base + kRvaSwapRebalanceSite;
+			const auto addrCall   = a_base + kRvaSwapRebalanceCall;
+			const auto addrCallee = a_base + kRvaSwapRebalanceFn;
+
+			if (!VerifyBytes(addrSite, kExpCallSite) || !VerifyBytes(addrCallee, kExpCallee)) {
+				REX::WARN("STQC: Starfield.exe signature mismatch for SwapModeRebalance guard (0x{:X}) — skipping.", addrCall);
+				return false;
+			}
+
+			g_origSwapModeRebalance = OriginalTarget<SwapModeRebalanceFn>(addrCall);
+			const auto origTarget = REL::GetTrampoline().write_call<5>(addrCall, &Hook_SwapModeRebalance);
+			if (!origTarget) {
+				REX::ERROR("STQC: Failed to install SwapModeRebalance CALL5 hook at 0x{:X}.", addrCall);
+				return false;
+			}
+
+			REX::INFO("STQC: Installed SwapModeRebalance guard (call @ 0x{:X} -> orig 0x{:X}).", addrCall, origTarget);
 			return true;
 		}
 
@@ -4590,6 +4738,7 @@ namespace STQC
 		if (!capOk || !degOk) {
 			FinishEarlyBindings();
 		}
+		const bool swapRebalOk = degOk ? InstallSwapRebalanceHook(base) : false;
 		const bool decayOk = InstallMenuDecayFixHook(base);
 		const bool menuOk  = InstallMenuLagFixHook(base);
 		(void)BindPendingEvictGuard(base);
@@ -4599,6 +4748,7 @@ namespace STQC
 		g_smartCapHooksInstalled.store(capOk, std::memory_order_release);
 		g_bsResIdHookInstalled.store(resOk, std::memory_order_release);
 		g_degradeHooksInstalled.store(degOk, std::memory_order_release);
+		g_swapRebalanceHookInstalled.store(swapRebalOk, std::memory_order_release);
 		g_menuDecayHookInstalled.store(decayOk, std::memory_order_release);
 		g_menuLagHookInstalled.store(menuOk, std::memory_order_release);
 		g_rtPurgeHookInstalled.store(rtPurgeOk, std::memory_order_release);
@@ -4696,6 +4846,7 @@ namespace STQC
 	{
 		std::scoped_lock lock{ g_purgeMutex };
 		RestoreFgDamperIfActive();
+		DisableMemoryPosturingLocked("ApplyStreamingBudget"sv);
 		g_watchdogSuspendedIgnoreBudget.store(false, std::memory_order_release);
 		std::uint32_t ok = WriteEngineSettingHook("uiMaximumIncreasePerIterationScreenSize:Textures"sv, a_profile.maxIncreasePerIterMB);
 		if (g_purgeStage != PurgeStage::Idle) {
@@ -4711,6 +4862,14 @@ namespace STQC
 		ok += WriteEngineSettingHook("uiMinimumFreeBudget:Textures"sv, a_profile.minimumFreeBudgetMB);
 		ok += WriteEngineSettingHook("bIgnoreGPUBudget:Textures"sv, a_profile.ignoreGPUBudget);
 		return ok;
+	}
+
+	void EngineHooks::RestoreMemoryPosturingIfNeeded() noexcept
+	{
+		std::scoped_lock lock{ g_purgeMutex };
+		if (g_restoreMemoryPosturing && WriteEngineSettingHook<bool>("bEnableMemoryPosturing:LOD"sv, true)) {
+			g_restoreMemoryPosturing = false;
+		}
 	}
 
 	void EngineHooks::SetMenuLagFixConfig(bool a_enabled, std::uint32_t a_cooldownMs, bool a_debugLog) noexcept
@@ -4838,7 +4997,7 @@ namespace STQC
 			(warmDeg == 2) ? "Mip2" : "Off";
 
 		REX::INFO(
-			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={}",
+			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebalBlk={}",
 			Version::DISPLAY,
 			a_reason,
 			total,
@@ -4881,7 +5040,8 @@ namespace STQC
 			dlss.dlssPatch,
 			dlss.driverOverrideActive || dlss.optiScalerDetected,
 			dlss.anyFrameGenActive,
-			ReadMenuDecayPreservedCount());
+			ReadMenuDecayPreservedCount(),
+			g_swapRebalanceBlocked.load(std::memory_order_relaxed));
 	}
 
 	bool EngineHooks::AreDegradeHooksActive() noexcept

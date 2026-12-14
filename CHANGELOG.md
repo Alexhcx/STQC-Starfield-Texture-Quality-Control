@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Swap-Mode Rebalancer, WDDM Residency & Memory Posturing fixes
+
+- Guarded Starfield's Swap-Mode close-up texture rebalancer (`0x142A48FE0`) so it can no longer bypass `DegradeLevel_Calc1/2/3` when SmartCap (512px / 1K / 2K), positive degrade offsets, the DXGI VRAM Watchdog, or Emergency Purge are active. Previously, the rebalancer degraded close-up 1K/signage textures to mip 2 while promoting capped 4K textures back to Mip 0, causing ping-pong thrashing against `Calc3` in Swap Mode.
+- Fixed redundant 5-second WDDM `SetResidencyPriority` kernel syscalls on the render thread: Starfield's `BlockAllocator::SetResidencyPriority` (`0x142AE2150`) uses `<=` rather than `<` when comparing `slab->prio` against the target priority, so STQC now pre-checks `slab->prio < D3D12_RESIDENCY_PRIORITY_HIGH` under lock and skips already-promoted RenderGraph and Streamline allocators.
+- Disabled `bEnableMemoryPosturing:LOD` when active in INI overrides (and restored it if STQC is disabled via `bEnabled = 0`), preventing `GPUBudgetManager::Update` (`0x14291D6E0`) from overwriting `uiMinimumFreeBudget:Textures` back to 128/64/32 MB every frame.
+
 ### VCO body tattoos
 
 - Fixed a conflict with Vitruvian Character Overhaul that could prevent tattoo packs such as Syeeb's VCO Body Tattoos from appearing on the body. STQC now leaves the resource ID function intact when it detects `VCOCore.dll`.

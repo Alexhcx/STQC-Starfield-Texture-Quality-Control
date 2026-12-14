@@ -284,6 +284,7 @@ namespace STQC
 			EngineHooks::SetDegradeMode(-1, 0, false, false);
 			EngineHooks::SetMenuLagFixConfig(false, 0, a_settings.debugLog);
 			EngineHooks::SetVramWatchdogConfig(false, 3000, a_settings.debugLog);
+			EngineHooks::RestoreMemoryPosturingIfNeeded();
 			EngineHooks::SetKeepUpscalerInMenusMode(0);
 			EngineHooks::SetFreezeStackSamplerEnabled(false);
 			EngineHooks::SetPurgeConfig(0, false, 1);

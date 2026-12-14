@@ -139,6 +139,7 @@ namespace STQC
 
 		// Returns the number of streaming settings written or queued for restoration after purge.
 		static std::uint32_t ApplyStreamingBudget(const EngineTextureProfile& a_profile) noexcept;
+		static void RestoreMemoryPosturingIfNeeded() noexcept;
 		static bool SetKeepUpscalerInMenusMode(std::int32_t a_mode) noexcept;
 
 		// Configures Emergency GPU/VRAM/RenderGraph/Upscaler Purge (manual VK hotkey, auto-lockup, DLSS strategy).
