@@ -64,8 +64,13 @@ namespace STQC
 		constexpr std::uintptr_t kRvaEndOfFrameTrimCtx       = 0x029116FC;  // 10 bytes (lea rcx,[rbp-11h]; call 0x1429110C0; nop)
 		constexpr std::uintptr_t kRvaEndOfFrameTrimCall      = 0x02911700;  // 5 bytes  (E8 BB F9 FF FF -> 0x1429110C0 EndOfFrame GlobalBlockTrim)
 		constexpr std::uintptr_t kRvaInvalidateRenderGraphs  = 0x029881C0;  // 16 bytes (InvalidateRenderGraphs — RenderThread)
+		constexpr std::uintptr_t kRvaSlDlssFreeCtx           = 0x029884DB;  // 18 bytes (SetDLSSLoaded -> call 0x142A6EE90 at +0x08)
+		constexpr std::uintptr_t kRvaSlDlssFreeCall          = 0x029884E3;  // 5 bytes  (E8 A8 69 0E 00 -> 0x142A6EE90)
 		constexpr std::uintptr_t kRvaFlushGpuQueues          = 0x02A0C560;  // 16 bytes (CommandQueueManager::FlushQueues(mgr, mask=0x7))
 		constexpr std::uintptr_t kRvaDeferredReleaseProcess  = 0x02A15440;  // 21 bytes (DeferredReleaseQueue::Process)
+		constexpr std::uintptr_t kRvaSlFgFreeCtx             = 0x02A2EE6B;  // 18 bytes (SetDLSSFrameGenerationLoaded -> call 0x142A6EE90 at +0x08)
+		constexpr std::uintptr_t kRvaSlFgFreeCall            = 0x02A2EE73;  // 5 bytes  (E8 18 00 04 00 -> 0x142A6EE90)
+		constexpr std::uintptr_t kRvaSlFreeImmCheck          = 0x02A6F280;  // 9 bytes  (cmp byte ptr [rdi+1C4h], 0; jnz +31h inside 0x142A6EE90)
 		constexpr std::uintptr_t kRvaCheckBudgetCore         = 0x02A47CDA;  // 7 bytes  (mov rax, [0x1461FAC30] -> RenderCore)
 		constexpr std::uintptr_t kRvaCheckBudgetPending      = 0x02A47D15;  // 25 bytes (budgetState==3 pendingEvictionBytes check)
 		constexpr std::uintptr_t kRvaCheckBudgetMenu         = 0x02A47EB7;  // 28 bytes (CheckBudget::Tick -> bMenuOpen at LODState+0x38C3)
@@ -209,6 +214,7 @@ namespace STQC
 		std::atomic<std::int32_t>  g_userDegradeOffset{ 0 };
 		std::atomic<std::int32_t>  g_panicBoost{ 0 };
 		std::atomic<std::int32_t>  g_purgeBoost{ 0 };
+		std::atomic<bool>          g_purgeActive{ false };
 		std::atomic<bool>          g_watchdogSuspendedIgnoreBudget{ false };
 		bool                       g_restoreMemoryPosturing{ false };  // g_purgeMutex; restore only if STQC disabled it
 
@@ -261,6 +267,9 @@ namespace STQC
 		std::uint64_t             g_purgeStartLocalMB{ 0 };
 		std::uint64_t             g_purgeStartBudgetMB{ 0 };
 		std::uint64_t             g_purgeStartSharedMB{ 0 };
+		std::uint64_t             g_purgeStartRamWsMB{ 0 };
+		std::uint64_t             g_purgeStartRamPrivMB{ 0 };
+		bool                      g_purgeFlushedTextures{ false };
 		bool                      g_purgeStageRtDone{ false };
 		std::uint64_t             g_purgeRtWaitStartMs{ 0 };
 		std::atomic<const char*>  g_rtPurgeLabel{ "Purge" };
@@ -276,6 +285,7 @@ namespace STQC
 		using BlockReleaseEmptyFn     = void(__fastcall*)(void* a_blockAlloc, void* a_devWrap);
 		using SpinlockAcquireFn       = void(__fastcall*)(void* a_lock);
 		using WakeByAddressSingleFn   = void(WINAPI*)(PVOID a_addr);
+		using ReleaseSlViewportFn     = void(__fastcall*)(void* a_viewportData);
 
 		EndOfFrameTrimFn           g_origEndOfFrameTrim     = nullptr;
 		InvalidateRenderGraphFn    g_invalidateRenderGraphs = nullptr;
@@ -286,6 +296,8 @@ namespace STQC
 		BlockReleaseEmptyFn        g_blockReleaseEmpty      = nullptr;
 		SpinlockAcquireFn          g_spinlockAcquire        = nullptr;
 		WakeByAddressSingleFn      g_wakeByAddressSingle    = nullptr;
+		ReleaseSlViewportFn        g_origReleaseSlViewport  = nullptr;
+		std::atomic<std::uint64_t> g_slSyncFreeCount{ 0 };
 		std::atomic<bool>          g_rtPurgeHookInstalled{ false };
 		std::atomic<std::uint32_t> g_rtPurgeReqSeq{ 0 };
 		std::atomic<std::uint32_t> g_rtPurgeDoneSeq{ 0 };
@@ -2044,6 +2056,71 @@ namespace STQC
 			ReadGpuPoolTelemetrySEH(a_out.after);
 		}
 
+		struct ProcessRamMB
+		{
+			std::uint64_t workingSetMB{ 0 };
+			std::uint64_t privateMB{ 0 };
+		};
+
+		[[nodiscard]] ProcessRamMB QueryProcessRamMB() noexcept
+		{
+			ProcessRamMB out{};
+			PROCESS_MEMORY_COUNTERS_EX pmc{};
+			pmc.cb = sizeof(pmc);
+			if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
+				out.workingSetMB = pmc.WorkingSetSize / (1024ULL * 1024ULL);
+				out.privateMB    = pmc.PrivateUsage / (1024ULL * 1024ULL);
+			}
+			return out;
+		}
+
+		// Fixes Bethesda's Streamline teardown leak in SetDLSSFrameGenerationLoaded (0x142A2ED80)
+		// and SetDLSSLoaded (0x1429883F0): both call 0x142A6EE90 and then IMMEDIATELY call
+		// slSetFeatureLoaded(1000/0, 0). With DeferredReleaseQueueImpl+0x1C4 == 0, 0x142A6EE90
+		// defers slFreeResources for 3 frames — after the feature is already unloaded — leaking
+		// ~384 MB of Streamline slabs on every toggle/purge. Flushing GPU queues and setting +0x1C4=1
+		// runs slFreeResources synchronously right before slSetFeatureLoaded unloads the feature.
+		void __fastcall Hook_ReleaseStreamlineViewport(void* a_viewportData) noexcept
+		{
+			if (!g_origReleaseSlViewport) {
+				return;
+			}
+			std::uint8_t* deferredImpl = nullptr;
+			std::uint8_t  prevImm      = 0;
+			bool          immModified  = false;
+			__try {
+				if (g_renderCorePtr && *g_renderCorePtr) {
+					const auto* renderCore    = *g_renderCorePtr;
+					auto*       cmdQueueMgr   = *reinterpret_cast<void* const*>(renderCore + 0x28);
+					auto*       deferredQueue = *reinterpret_cast<void* const*>(renderCore + 0xC0);
+					if (cmdQueueMgr && g_flushGpuQueues) {
+						g_flushGpuQueues(cmdQueueMgr, 0x7u);
+					}
+					if (deferredQueue) {
+						if (g_deferredReleaseProcess) {
+							g_deferredReleaseProcess(deferredQueue);
+						}
+						deferredImpl = *reinterpret_cast<std::uint8_t**>(deferredQueue);
+						if (deferredImpl) {
+							prevImm             = deferredImpl[0x1C4];
+							deferredImpl[0x1C4] = 1;
+							immModified         = true;
+						}
+					}
+				}
+				g_origReleaseSlViewport(a_viewportData);
+				if (immModified && deferredImpl) {
+					deferredImpl[0x1C4] = prevImm;
+					immModified         = false;
+					g_slSyncFreeCount.fetch_add(1u, std::memory_order_relaxed);
+				}
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				if (immModified && deferredImpl) {
+					deferredImpl[0x1C4] = prevImm;
+				}
+			}
+		}
+
 		[[nodiscard]] bool IsRenderThreadPurgePending() noexcept
 		{
 			return g_rtPurgeReqSeq.load(std::memory_order_acquire) !=
@@ -2192,7 +2269,7 @@ namespace STQC
 
 		void RestoreWatchdogIgnoreBudgetIfNeeded() noexcept
 		{
-			if (g_purgeBoost.load(std::memory_order_relaxed) != 0) {
+			if (g_purgeActive.load(std::memory_order_acquire)) {
 				return;
 			}
 			if (g_watchdogSuspendedIgnoreBudget.exchange(false, std::memory_order_acq_rel)) {
@@ -2500,7 +2577,7 @@ namespace STQC
 		void PollDlssAutoGuard(std::uint64_t a_now) noexcept
 		{
 			if (g_isLoadingMenuOpen.load(std::memory_order_acquire) ||
-			    g_purgeBoost.load(std::memory_order_relaxed) > 0) {
+			    g_purgeActive.load(std::memory_order_acquire)) {
 				return;
 			}
 
@@ -2603,7 +2680,7 @@ namespace STQC
 		{
 			g_surgicalDecayEnabled = g_menuLagFixEnabled.load(std::memory_order_relaxed) &&
 				!g_menuDecayYielding.load(std::memory_order_relaxed) &&
-				g_purgeBoost.load(std::memory_order_relaxed) == 0;
+				!g_purgeActive.load(std::memory_order_acquire);
 		}
 
 		void PollVramWatchdog() noexcept
@@ -2710,7 +2787,7 @@ namespace STQC
 				const std::uint64_t yieldEnterPct = in3DPreview ? 85ULL : 93ULL;
 				const bool          nowYielding   = (pct >= yieldEnterPct);
 				g_menuDecayYielding.store(nowYielding, std::memory_order_release);
-				const bool purgeActive = g_purgeBoost.load(std::memory_order_relaxed) > 0;
+				const bool purgeActive = g_purgeActive.load(std::memory_order_acquire);
 				RefreshDecayGateLocked();
 				UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, 0, purgeActive);
 				return;
@@ -2850,7 +2927,7 @@ namespace STQC
 					}
 				}
 			}
-			const bool purgeActive = g_purgeBoost.load(std::memory_order_relaxed) > 0;
+			const bool purgeActive = g_purgeActive.load(std::memory_order_acquire);
 			RefreshDecayGateLocked();
 			UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, currentBoost, purgeActive);
 		}
@@ -2928,10 +3005,13 @@ namespace STQC
 			RefreshDxgiVideoMemoryReservation();
 
 			const auto vram             = QueryDxgiVram();
+			const auto ramBefore        = QueryProcessRamMB();
 			const auto engBefore        = ReadEngineBudgetSnapshot();
 			g_purgeStartLocalMB         = vram.localUsageMB;
 			g_purgeStartBudgetMB        = vram.localBudgetMB;
 			g_purgeStartSharedMB        = vram.nonLocalUsageMB;
+			g_purgeStartRamWsMB         = ramBefore.workingSetMB;
+			g_purgeStartRamPrivMB       = ramBefore.privateMB;
 			g_purgeWasAutoTrigger       = a_isAutoTrigger;
 			g_purgeOrigMinDecrease      = ReadEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, 512u);
 			g_purgeOrigMinFreeBudget    = ReadEngineSettingHook<std::uint32_t>("uiMinimumFreeBudget:Textures"sv, 768u);
@@ -2997,17 +3077,31 @@ namespace STQC
 				}
 			}
 			DisableMemoryPosturingLocked("EmergencyPurge"sv);
-			if (g_purgeOrigMinFreeBudget > 0u) {
+			const bool rtPurgeReady = g_rtPurgeHookInstalled.load(std::memory_order_acquire);
+			// Avoid +6 mip mass texture eviction: degrading all ~8,500 textures to Mip 3 scatters
+			// tiny 16-64 KB pins across every GlobalGpuMemoryManager (gm) BlockAllocator slab,
+			// shattering the B-tree free list so re-streaming allocates +30..50 permanent extra slabs
+			// (+1.0-1.5 GB VRAM + WDDM RAM commit) and triggers a massive BA2 decompression spike.
+			// When VRAM is healthy (<88%) and RT-Purge is available, skip texture eviction entirely;
+			// under genuine VRAM saturation (>=88% or fallback mode), apply gentle +2 mip relief.
+			const std::int32_t purgeMipBoost =
+				(!rtPurgeReady || !vram.valid || vram.localPct >= 88ULL) ? 2 : 0;
+			g_purgeFlushedTextures = (purgeMipBoost > 0);
+			if (g_purgeFlushedTextures && g_purgeOrigMinFreeBudget > 0u) {
 				if (WriteEngineSettingHook<std::uint32_t>("uiMinimumFreeBudget:Textures"sv, 0u)) {
 					g_purgeModifiedMinFree = true;
 				}
 			}
 
-			g_purgeBoost.store(6, std::memory_order_relaxed);
+			g_purgeActive.store(true, std::memory_order_release);
+			g_purgeBoost.store(purgeMipBoost, std::memory_order_relaxed);
 			RefreshDecayGateLocked();
 			g_consecutiveSlowTicks.store(0, std::memory_order_relaxed);
-			WriteEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, 2048u);
-			const bool rtPurgeReady = g_rtPurgeHookInstalled.load(std::memory_order_acquire);
+			if (g_purgeFlushedTextures) {
+				WriteEngineSettingHook<std::uint32_t>(
+					"uiMinimumDecreasePerIterationScreenSize:Textures"sv,
+					std::max<std::uint32_t>(g_purgeOrigMinDecrease, 1024u));
+			}
 			if (!rtPurgeReady) {
 				WriteEngineSettingHook<bool>("bAlwaysRecompile:RenderGraph"sv, true);
 			}
@@ -3022,13 +3116,16 @@ namespace STQC
 				g_purgeModifiedFrameGen ? "Ordered4Stage(FG->Upscaler->FG->Tex)" : "StandardReset";
 
 			REX::WARN(
-				"STQC: [EMERGENCY PURGE] Stage 1/{} ({} | {} | syncCb={} rtPurge={}) — Flushing textures (+6 mip, -2048 MB/iter, freeBudget {}->0 MB, pendingEvict={} MB{}, budgetState={}) + RenderGraph pool purge (Local {}/{} MB ({}%), Shared {} MB, upscaler={}[{}], fg={})...",
+				"STQC: [EMERGENCY PURGE] Stage 1/{} ({} | {} | syncCb={} rtPurge={}) — {} (+{} mip, freeBudget {}->{} MB, pendingEvict={} MB{}, budgetState={}) + RenderGraph pool purge (Local {}/{} MB ({}%), Shared {} MB, RAM ws={}MB priv={}MB, upscaler={}[{}], fg={})...",
 				g_purgeTotalStages,
 				a_triggerReason,
 				dlssModeStr,
 				g_onDisplaySettingChanged != nullptr,
 				rtPurgeReady,
+				g_purgeFlushedTextures ? "Gentle texture relief" : "Preserving textures (VRAM <88%)",
+				purgeMipBoost,
 				g_purgeOrigMinFreeBudget,
+				g_purgeModifiedMinFree ? 0u : g_purgeOrigMinFreeBudget,
 				pendingMB,
 				clearedPending ? " [cleared]" : "",
 				engBefore.valid ? static_cast<int>(engBefore.budgetState) : -1,
@@ -3036,6 +3133,8 @@ namespace STQC
 				vram.localBudgetMB,
 				vram.localPct,
 				vram.nonLocalUsageMB,
+				ramBefore.workingSetMB,
+				ramBefore.privateMB,
 				g_purgeOrigUpscaler,
 				g_purgeDlssInfo.UpscalerName(),
 				g_purgeOrigFrameGen);
@@ -3044,8 +3143,12 @@ namespace STQC
 		void FinishEmergencyPurgeLocked(std::uint64_t a_now) noexcept
 		{
 			g_purgeBoost.store(0, std::memory_order_relaxed);
+			g_purgeActive.store(false, std::memory_order_release);
 			g_panicBoost.store(0, std::memory_order_relaxed);
-			WriteEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, g_purgeOrigMinDecrease);
+			if (g_purgeFlushedTextures) {
+				WriteEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, g_purgeOrigMinDecrease);
+				g_purgeFlushedTextures = false;
+			}
 			if (g_purgeModifiedMinFree) {
 				WriteEngineSettingHook<std::uint32_t>("uiMinimumFreeBudget:Textures"sv, g_purgeOrigMinFreeBudget);
 				g_purgeModifiedMinFree = false;
@@ -3071,17 +3174,22 @@ namespace STQC
 				g_purgeHadFrameGen = false;
 			}
 
-			const auto vram = QueryDxgiVram();
-			const auto eng  = ReadEngineBudgetSnapshot();
+			const auto vram  = QueryDxgiVram();
+			const auto ram   = QueryProcessRamMB();
+			const auto eng   = ReadEngineBudgetSnapshot();
 			const auto pools = GetPoolSnapshot();
 			REX::INFO(
-				"STQC: [EMERGENCY PURGE] Complete! Local {} -> {} MB (Budget {} MB, {}%) | Shared {} -> {} MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | state={} pendingEvict={} MB — textures streaming back to active preset.",
+				"STQC: [EMERGENCY PURGE] Complete! Local {} -> {} MB (Budget {} MB, {}%) | Shared {} -> {} MB | RAM ws {}->{}MB priv {}->{}MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | state={} pendingEvict={} MB | slSyncFree={}.",
 				g_purgeStartLocalMB,
 				vram.localUsageMB,
 				vram.localBudgetMB,
 				vram.localPct,
 				g_purgeStartSharedMB,
 				vram.nonLocalUsageMB,
+				g_purgeStartRamWsMB,
+				ram.workingSetMB,
+				g_purgeStartRamPrivMB,
+				ram.privateMB,
 				pools.d3d12maBlockMB,
 				pools.d3d12maAllocMB,
 				pools.rgMB,
@@ -3091,7 +3199,8 @@ namespace STQC
 				pools.gpuMgrMB,
 				pools.gpuMgrSlabs,
 				eng.valid ? static_cast<int>(eng.budgetState) : -1,
-				eng.valid ? (eng.pendingEvictBytes / (1024LL * 1024LL)) : 0LL);
+				eng.valid ? (eng.pendingEvictBytes / (1024LL * 1024LL)) : 0LL,
+				g_slSyncFreeCount.load(std::memory_order_relaxed));
 		}
 
 		// -------------------------------------------------------------------------
@@ -3194,9 +3303,11 @@ namespace STQC
 				// buffers (budget expands >=+200 MB or Local drops >=512 MB) before proceeding to Stage 2.
 				bool flushReady = false;
 				if (g_purgeModifiedFrameGen) {
+					const bool fgCleared = fgBudgetReclaimed || fgVramCleared || (!g_purgeFlushedTextures && vramDropped);
+					const std::uint64_t fgFallbackMs = g_purgeFlushedTextures ? 3500ULL : 1200ULL;
 					flushReady =
-						(elapsed >= 600ULL && g_purgeStageTicks >= 3u && (fgBudgetReclaimed || fgVramCleared)) ||
-						(elapsed >= 3500ULL && g_purgeStageTicks >= 4u) ||
+						(elapsed >= 600ULL && g_purgeStageTicks >= 3u && fgCleared) ||
+						(elapsed >= fgFallbackMs && g_purgeStageTicks >= 4u) ||
 						(elapsed >= 6000ULL && g_purgeStageTicks >= 2u);
 				} else {
 					flushReady =
@@ -3498,7 +3609,7 @@ namespace STQC
 				// A single 350-390 ms frame during a 1-3 FPS lockup no longer wipes the counter;
 				// score increments on ticks >=280 ms (+2 if >=900 ms) and decays -1 only on healthy <120 ms ticks.
 				if (inLoading || inMainMenu || inMenu || !worldReady || tickGap >= 10000ULL ||
-				    g_purgeBoost.load(std::memory_order_relaxed) > 0) {
+				    g_purgeActive.load(std::memory_order_acquire)) {
 					g_consecutiveSlowTicks.store(0, std::memory_order_relaxed);
 				} else if (tickGap >= 280ULL) {
 					const std::uint32_t add = (tickGap >= 900ULL) ? 2u : 1u;
@@ -3665,7 +3776,7 @@ namespace STQC
 						}
 						g_isMenuPaused.store(false, std::memory_order_release);
 						if (g_dlssFgActiveCached.load(std::memory_order_acquire) &&
-						    g_purgeBoost.load(std::memory_order_relaxed) == 0) {
+						    !g_purgeActive.load(std::memory_order_acquire)) {
 							// v3.0.3NV: Soften texture streaming/eviction for 1.2s while Starfield
 							// re-enables DLSS-G Frame Generation after closing menus.
 							g_fgDamperUntilMs.store(NowMs() + 1200ULL, std::memory_order_release);
@@ -4373,6 +4484,50 @@ namespace STQC
 				addrRGPurge,
 				addrFlushQ,
 				g_wakeByAddressSingle != nullptr);
+
+			// Optional sub-hook: synchronous slFreeResources in SetDLSSLoaded / SetDLSSFrameGenerationLoaded.
+			static constexpr std::uint8_t kExpSlDlssFree[] = {
+				0x48, 0x85, 0xFF,                    // test rdi, rdi
+				0x74, 0x15,                          // jz   +15h
+				0x48, 0x8B, 0xCF,                    // mov  rcx, rdi
+				0xE8, 0xA8, 0x69, 0x0E, 0x00,        // call 0x142A6EE90
+				0xBA, 0x14, 0x00, 0x00, 0x00         // mov  edx, 14h
+			};
+			static constexpr std::uint8_t kExpSlFgFree[] = {
+				0x48, 0x85, 0xFF,                    // test rdi, rdi
+				0x74, 0x15,                          // jz   +15h
+				0x48, 0x8B, 0xCF,                    // mov  rcx, rdi
+				0xE8, 0x18, 0x00, 0x04, 0x00,        // call 0x142A6EE90
+				0xBA, 0x14, 0x00, 0x00, 0x00         // mov  edx, 14h
+			};
+			static constexpr std::uint8_t kExpSlImmCheck[] = {
+				0x80, 0xBF, 0xC4, 0x01, 0x00, 0x00, 0x00,  // cmp byte ptr [rdi+1C4h], 0
+				0x75, 0x31                                 // jnz +31h
+			};
+			static_assert(kRvaSlDlssFreeCall == kRvaSlDlssFreeCtx + 8);
+			static_assert(kRvaSlFgFreeCall == kRvaSlFgFreeCtx + 8);
+
+			const auto addrSlDlssCtx  = a_base + kRvaSlDlssFreeCtx;
+			const auto addrSlDlssCall = a_base + kRvaSlDlssFreeCall;
+			const auto addrSlFgCtx    = a_base + kRvaSlFgFreeCtx;
+			const auto addrSlFgCall   = a_base + kRvaSlFgFreeCall;
+			const auto addrSlImm      = a_base + kRvaSlFreeImmCheck;
+
+			if (VerifyBytes(addrSlDlssCtx, kExpSlDlssFree) &&
+			    VerifyBytes(addrSlFgCtx, kExpSlFgFree) &&
+			    VerifyBytes(addrSlImm, kExpSlImmCheck)) {
+				g_origReleaseSlViewport = OriginalTarget<ReleaseSlViewportFn>(addrSlFgCall);
+				auto& tramp = REL::GetTrampoline();
+				const auto sl0 = tramp.write_call<5>(addrSlDlssCall, &Hook_ReleaseStreamlineViewport);
+				const auto sl1 = tramp.write_call<5>(addrSlFgCall, &Hook_ReleaseStreamlineViewport);
+				if (sl0 && sl1) {
+					REX::INFO(
+						"STQC: Installed Streamline synchronous slFreeResources fix (DLSS @ 0x{:X}, FG @ 0x{:X} -> orig 0x{:X}).",
+						addrSlDlssCall,
+						addrSlFgCall,
+						sl1);
+				}
+			}
 			return true;
 		}
 
@@ -4806,7 +4961,7 @@ namespace STQC
 				if (g_isLoadingMenuOpen.load(std::memory_order_acquire) ||
 				    g_isMainMenuOpen.load(std::memory_order_acquire) ||
 				    g_isMenuPaused.load(std::memory_order_acquire) ||
-				    g_purgeBoost.load(std::memory_order_relaxed) > 0 ||
+				    g_purgeActive.load(std::memory_order_acquire) ||
 				    g_maxSeenHandle.load(std::memory_order_relaxed) < 128u) {
 					continue;
 				}
@@ -5063,6 +5218,7 @@ namespace STQC
 			g_purgeOrigMinDecrease = a_profile.minDecreasePerIterMB;
 			g_purgeOrigMinFreeBudget = a_profile.minimumFreeBudgetMB;
 			g_purgeOrigIgnoreBudget = a_profile.ignoreGPUBudget;
+			g_purgeFlushedTextures = true;
 			g_purgeModifiedMinFree = true;
 			g_purgeModifiedIgnoreBudget = true;
 			return ok + 3;
@@ -5197,6 +5353,7 @@ namespace STQC
 			(tier == 0) ? (signage1K ? "512px(Signage=1K)" : "512px") :
 			(tier == 1) ? "1K" : "2K";
 		const auto        vram      = QueryDxgiVram();
+		const auto        ram       = QueryProcessRamMB();
 		const auto        eng       = ReadEngineBudgetSnapshot();
 		const auto        pools     = GetPoolSnapshot();
 		const auto        dlss      = GetCachedDlssRuntimeInfo();
@@ -5206,7 +5363,7 @@ namespace STQC
 			(warmDeg == 2) ? "Mip2" : "Off";
 
 		REX::INFO(
-			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebal=(blk={},clamp={})",
+			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | RAM ws={}MB priv={}MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebal=(blk={},clamp={}) | slSyncFree={}",
 			Version::DISPLAY,
 			a_reason,
 			total,
@@ -5233,6 +5390,8 @@ namespace STQC
 			vram.localBudgetMB,
 			vram.localPct,
 			vram.nonLocalUsageMB,
+			ram.workingSetMB,
+			ram.privateMB,
 			pools.d3d12maBlockMB,
 			pools.d3d12maAllocMB,
 			pools.rgMB,
@@ -5251,7 +5410,8 @@ namespace STQC
 			dlss.anyFrameGenActive,
 			ReadMenuDecayPreservedCount(),
 			g_swapRebalanceBlocked.load(std::memory_order_relaxed),
-			g_swapRebalanceClamped.load(std::memory_order_relaxed));
+			g_swapRebalanceClamped.load(std::memory_order_relaxed),
+			g_slSyncFreeCount.load(std::memory_order_relaxed));
 	}
 
 	bool EngineHooks::AreDegradeHooksActive() noexcept
