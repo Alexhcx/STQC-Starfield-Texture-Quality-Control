@@ -89,6 +89,11 @@ namespace STQC
 		//   2 = On  (keep CPU staging buffer cached in RAM for instant loose DDS re-upgrades)
 		std::int32_t looseDdsStagingCache{ 0 };
 
+		// v3.2.1 Opt-in only (default OFF / vanilla false):
+		// Bethesda ships bDynamicResidency:Textures = false; its loose-DDS codepath
+		// (0x142A09010 / 0x142A09400) can crash on save load with modded/non-standard .dds files.
+		bool looseDdsDynamicResidency{ false };
+
 		// v3.0.0NV Keep Upscaler Active in Menus (0=Off/Vanilla, 1=Always On, 2=Auto [Default]):
 		//   0 = Vanilla bTempMenusCanDisableUpscalers=1 (crisp 100% native 3D menu previews)
 		//   1 = Always keep upscaler active in menus (bTempMenusCanDisableUpscalers=0)

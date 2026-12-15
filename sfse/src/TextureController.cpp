@@ -282,11 +282,11 @@ namespace STQC
 			p.textureProcessTimeMs = 2.0f;
 		}
 
-		// v3.2 P2: Loose .DDS DynamicResidency & Staging Buffer policy (verified at 0x142A08CE0/0x1428FCB00).
-		// Always enable DynamicResidency for >=512px loose .dds textures so modded loose textures
-		// participate in mip streaming instead of pinning full 4K permanently in VRAM.
-		p.dynamicResidency        = true;
-		p.dynResMinimumSizePixels = 262144u;  // 512 * 512
+		// v3.2.1: Keep bDynamicResidency:Textures at vanilla false by default because Bethesda's
+		// disabled loose-DDS dynamic residency path (0x142A09010 / 0x142A09400) can crash on save
+		// load with modded/non-standard .dds files. Opt-in only via bLooseDdsDynamicResidency = 1.
+		p.dynamicResidency        = a_settings.looseDdsDynamicResidency;
+		p.dynResMinimumSizePixels = 262144u;  // 512 * 512 (applied only when dynamicResidency is enabled)
 		if (p.ignoreGPUBudget) {
 			p.minimumTextureGpuSizeBytes = 524288u;  // 512 KB floor for 24 GB+ Ignore Limit
 		} else if (p.underBudgetThresholdMB <= 640u && a_settings.textureQuality >= 4) {
@@ -395,7 +395,7 @@ namespace STQC
 		}
 
 		std::uint32_t ok    = 0;
-		std::uint32_t total = 25;
+		std::uint32_t total = 23;
 
 		ok += WriteSetting<bool>("bEnableTextureLODStreaming:LOD"sv, p.enableLODStreaming, dbg) ? 1 : 0;
 		ok += WriteSetting<bool>("bLimitStreamer:Textures"sv, p.limitStreamer, dbg) ? 1 : 0;
@@ -417,10 +417,13 @@ namespace STQC
 		ok += WriteSetting<float>("fTextureLODScreenSizeUpgradeTargetPercent:Textures"sv, p.upgradeTargetPercent, dbg) ? 1 : 0;
 		ok += WriteSetting<float>("fTextureProcessTime:Textures"sv, p.textureProcessTimeMs, dbg) ? 1 : 0;
 
-		// v3.2 P2: Loose .DDS DynamicResidency & Staging Buffer settings
+		// v3.2.1: Loose .DDS DynamicResidency (default OFF/vanilla) & Staging Buffer settings
 		ok += WriteSetting<bool>("bDynamicResidency:Textures"sv, p.dynamicResidency, dbg) ? 1 : 0;
-		ok += WriteSetting<std::uint32_t>("uiDynResMinimumSize:Textures"sv, p.dynResMinimumSizePixels, dbg) ? 1 : 0;
-		ok += WriteSetting<std::uint32_t>("uiMinimumTextureGPUSize:Textures"sv, p.minimumTextureGpuSizeBytes, dbg) ? 1 : 0;
+		if (p.dynamicResidency) {
+			total += 2;
+			ok += WriteSetting<std::uint32_t>("uiDynResMinimumSize:Textures"sv, p.dynResMinimumSizePixels, dbg) ? 1 : 0;
+			ok += WriteSetting<std::uint32_t>("uiMinimumTextureGPUSize:Textures"sv, p.minimumTextureGpuSizeBytes, dbg) ? 1 : 0;
+		}
 		ok += WriteSetting<bool>("bCacheStagingBuffer:Textures"sv, p.cacheStagingBuffer, dbg) ? 1 : 0;
 
 		ok += WriteSetting<bool>("bMipBiasEnabled:Display"sv, p.mipBiasEnabled, dbg) ? 1 : 0;

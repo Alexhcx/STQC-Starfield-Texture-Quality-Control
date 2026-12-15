@@ -1,5 +1,10 @@
 # STQC — Changelog
 
+## v3.2.1 (Hotfix)
+
+- **Fixed crash on save load with heavily modded loose `.dds` load orders:** Reverted `bDynamicResidency:Textures` back to Starfield's safe vanilla default (`false`) and made it strictly opt-in via `bLooseDdsDynamicResidency = 0` in `STQC.ini`. Reverse-engineering `0x142A09010` and `0x142A09400` in `Starfield.exe` confirmed that Bethesda's disabled loose-DDS dynamic residency path contains unguarded divide-by-zero and premature buffer-zeroing bugs when encountering non-standard or modded `.dds` textures.
+- Preserved all other v3.2.0 features (`Instant DXGI Budget Sync`, `CheckBudget::Tick` stale OverBudget fix, Swap-Mode/ProcessTime tuning, Asymmetric WDDM Residency, Hero Priority Tiers, Upscaler-Aware MipBias, `iForceAnisotropic = 16` + Layered AF, `iLooseDdsStagingCache`, and standardized `STQC.esm`).
+
 ## v3.2.0
 
 ### Standardized Primary Plugin Filename (`STQC.esm`)

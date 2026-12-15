@@ -141,6 +141,7 @@ bUpscalerAwareMipBias = 1
 iForceAnisotropic = 16
 bForceLayeredAnisotropic = 1
 iLooseDdsStagingCache = 0
+bLooseDdsDynamicResidency = 0
 
 bEnableMenuLagFix = 1
 iMenuLagCooldownMs = 300
@@ -154,7 +155,7 @@ bDebugLog = 1
 - **`bProtectHeroTextures`:** Protects first-person weapons, NPC/player faces & eyes, and ship cockpits against aggressive mip caps (1K on Very Low, 2K on Low while VRAM is healthy) and shields them from Swap-Mode eviction.
 - **`bUpscalerAwareMipBias`:** Clamps negative `fMipBiasOffset` automatically on low upscaler render scales so `log2(renderScale) + offset >= -1.50` (prevents DLSS/FSR/XeSS shimmering).
 - **`iForceAnisotropic` / `bForceLayeredAnisotropic`:** Enforces `fMaxAnisotropy:Display` (with live D3D12 sampler rebuild) and layered material anisotropic filtering (`0` leaves AF game-controlled).
-- **`iLooseDdsStagingCache`:** Controls `bCacheStagingBuffer:Textures` (`0=Auto`, `1=Off/Save RAM`, `2=On/RAM Cache`) alongside automatic `bDynamicResidency:Textures = 1` for loose `.dds` mods.
+- **`iLooseDdsStagingCache`:** Controls `bCacheStagingBuffer:Textures` (`0=Auto`, `1=Off/Save RAM`, `2=On/RAM Cache`). `bLooseDdsDynamicResidency` defaults to `0` (vanilla `bDynamicResidency:Textures = false`) because Bethesda's disabled dynamic residency path can crash on modded loose `.dds` files.
 - **`bEnableMenuLagFix` / `iMenuLagCooldownMs`:** Toggle or tune the built-in Menu Lag Fix.
 - **`bEnableVramWatchdog` / `iVramWatchdogHoldMs`:** Toggle or tune the automatic DXGI VRAM Watchdog.
 - **`bDebugLog`:** Writes detailed diagnostics (including your GPU name, DXGI Budget, and Watchdog events) to `Documents\My Games\Starfield\SFSE\Logs\STQC.log`.
