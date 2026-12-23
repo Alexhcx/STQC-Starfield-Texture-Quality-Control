@@ -20,6 +20,14 @@ Function SyncGameplayOptionsEx( \
     int aiMipBias, \
     int aiLargeTextureOverride) global native
 
+Function SyncGameplayOptionsV3( \
+    int aiTextureQuality, \
+    int aiStreamingSpeed, \
+    int aiVramPolicy, \
+    int aiMipBias, \
+    int aiLargeTextureOverride, \
+    int aiDistanceReach) global native
+
 ; Returns true only while the effective mode is Space Only.
 bool Function UpdateSpaceState(bool abInSpace) global native
 

@@ -36,6 +36,7 @@ namespace STQC
 		// Vanilla ascending distance curve & screen-size curve (kept identical across all presets when hooks are active)
 		std::array<float, 4> degradeScreenSize{ 0.10f, 0.05f, 0.025f, 0.0125f };
 		std::array<float, 4> lodDegradeDistance{ 12.5f, 25.0f, 50.0f, 100.0f };
+		float                distanceReachScale{ 1.0f };
 
 		std::uint32_t maxIncreasePerIterMB{ 128 };
 		std::uint32_t minDecreasePerIterMB{ 512 };

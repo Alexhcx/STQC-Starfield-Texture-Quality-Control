@@ -138,6 +138,15 @@ namespace STQC
 		// Configures the automatic DXGI VRAM Watchdog (Anti-1-FPS WDDM paging relief).
 		static void SetVramWatchdogConfig(bool a_enabled, std::uint32_t a_holdMs, bool a_debugLog) noexcept;
 
+		// v3.3 Camera-Aware 1st-Person vs 3rd-Person texture & distance reach control.
+		static void SetCameraReachConfig(
+			bool                        a_enabled,
+			float                       a_firstPersonScale,
+			float                       a_thirdPersonScale,
+			const std::array<float, 4>& a_baseScreenSize,
+			const std::array<float, 4>& a_baseLodDist,
+			bool                        a_debugLog) noexcept;
+
 		// Returns the number of streaming settings written or queued for restoration after purge.
 		static std::uint32_t ApplyStreamingBudget(const EngineTextureProfile& a_profile) noexcept;
 		static void RestoreMemoryPosturingIfNeeded() noexcept;

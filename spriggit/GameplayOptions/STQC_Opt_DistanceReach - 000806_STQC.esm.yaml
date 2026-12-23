@@ -1,0 +1,406 @@
+FormKey: 000806:STQC.esm
+EditorID: STQC_Opt_DistanceReach
+FormVersion: 581
+Name:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: 'STQC: Texture Distance Reach'
+  - Language: English
+    String: 'STQC: Texture Distance Reach'
+  - Language: Spanish
+    String: 'STQC: Texture Distance Reach'
+  - Language: French
+    String: 'STQC: Texture Distance Reach'
+  - Language: Italian
+    String: 'STQC: Texture Distance Reach'
+  - Language: Japanese
+    String: 'STQC: Texture Distance Reach'
+  - Language: Polish
+    String: 'STQC: Texture Distance Reach'
+  - Language: Portuguese_Brazil
+    String: 'STQC: Alcance de Texturas por Distância'
+  - Language: Russian
+    String: 'STQC: Дальность детализации текстур'
+  - Language: ChineseSimplified
+    String: 'STQC: Texture Distance Reach'
+Description:
+  TargetLanguage: English
+  Values:
+  - Language: German
+    String: >-
+      Controls how far from the camera textures stay at high resolution before dropping mip levels. Scales fLODDegradeDistance and fTextureDegradeScreenSize live.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: English
+    String: >-
+      Controls how far from the camera textures stay at high resolution before dropping mip levels. Scales fLODDegradeDistance and fTextureDegradeScreenSize live.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Spanish
+    String: >-
+      Controls how far from the camera textures stay at high resolution before dropping mip levels. Scales fLODDegradeDistance and fTextureDegradeScreenSize live.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: French
+    String: >-
+      Controls how far from the camera textures stay at high resolution before dropping mip levels. Scales fLODDegradeDistance and fTextureDegradeScreenSize live.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Italian
+    String: >-
+      Controls how far from the camera textures stay at high resolution before dropping mip levels. Scales fLODDegradeDistance and fTextureDegradeScreenSize live.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Japanese
+    String: >-
+      Controls how far from the camera textures stay at high resolution before dropping mip levels. Scales fLODDegradeDistance and fTextureDegradeScreenSize live.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Polish
+    String: >-
+      Controls how far from the camera textures stay at high resolution before dropping mip levels. Scales fLODDegradeDistance and fTextureDegradeScreenSize live.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Portuguese_Brazil
+    String: >-
+      Controla a que distância da câmera as texturas mantêm alta resolução antes de cair de mipmap. Ajusta fLODDegradeDistance e fTextureDegradeScreenSize em tempo real.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: Russian
+    String: >-
+      Управляет расстоянием от камеры, на котором текстуры сохраняют высокое разрешение до снижения мип-уровня.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+  - Language: ChineseSimplified
+    String: >-
+      Controls how far from the camera textures stay at high resolution before dropping mip levels. Scales fLODDegradeDistance and fTextureDegradeScreenSize live.
+
+      {0}
+
+      {1}
+
+      {2}
+
+      {3}
+
+      {4}
+Data:
+  MutagenObjectType: FloatGameplayOptionData
+  Value1: 0
+  Value2: 0
+  Max: 4
+  Step: 1
+Rewards:
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Uses the active preset/VRAM policy curve (1.0x standard, 2.0x on Ultra / High VRAM 16 GB+).'
+    - Language: English
+      String: '{0}: Uses the active preset/VRAM policy curve (1.0x standard, 2.0x on Ultra / High VRAM 16 GB+).'
+    - Language: Spanish
+      String: '{0}: Uses the active preset/VRAM policy curve (1.0x standard, 2.0x on Ultra / High VRAM 16 GB+).'
+    - Language: French
+      String: '{0}: Uses the active preset/VRAM policy curve (1.0x standard, 2.0x on Ultra / High VRAM 16 GB+).'
+    - Language: Italian
+      String: '{0}: Uses the active preset/VRAM policy curve (1.0x standard, 2.0x on Ultra / High VRAM 16 GB+).'
+    - Language: Japanese
+      String: '{0}: Uses the active preset/VRAM policy curve (1.0x standard, 2.0x on Ultra / High VRAM 16 GB+).'
+    - Language: Polish
+      String: '{0}: Uses the active preset/VRAM policy curve (1.0x standard, 2.0x on Ultra / High VRAM 16 GB+).'
+    - Language: Portuguese_Brazil
+      String: '{0}: Usa a curva do perfil/política de VRAM ativo (1.0x padrão, 2.0x em Ultra / High VRAM 16 GB+).'
+    - Language: Russian
+      String: '{0}: Использует кривую выбранного профиля/VRAM (1.0x стандарт, 2.0x для Ultra / 16 ГБ+).'
+    - Language: ChineseSimplified
+      String: '{0}: Uses the active preset/VRAM policy curve (1.0x standard, 2.0x on Ultra / High VRAM 16 GB+).'
+  SettingValue: 0
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'AUTO — FOLLOWS PRESET (DEFAULT)'
+    - Language: English
+      String: 'AUTO — FOLLOWS PRESET (DEFAULT)'
+    - Language: Spanish
+      String: 'AUTO — FOLLOWS PRESET (DEFAULT)'
+    - Language: French
+      String: 'AUTO — FOLLOWS PRESET (DEFAULT)'
+    - Language: Italian
+      String: 'AUTO — FOLLOWS PRESET (DEFAULT)'
+    - Language: Japanese
+      String: 'AUTO — FOLLOWS PRESET (DEFAULT)'
+    - Language: Polish
+      String: 'AUTO — FOLLOWS PRESET (DEFAULT)'
+    - Language: Portuguese_Brazil
+      String: 'AUTOMÁTICO — SEGUE O PERFIL (PADRÃO)'
+    - Language: Russian
+      String: 'АВТО — ПО ПРОФИЛЮ (ПО УМОЛЧ.)'
+    - Language: ChineseSimplified
+      String: 'AUTO — FOLLOWS PRESET (DEFAULT)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Degrades mid/far background textures ~35% earlier while keeping close-up surfaces crisp. Best for 4-8 GB GPUs.'
+    - Language: English
+      String: '{0}: Degrades mid/far background textures ~35% earlier while keeping close-up surfaces crisp. Best for 4-8 GB GPUs.'
+    - Language: Spanish
+      String: '{0}: Degrades mid/far background textures ~35% earlier while keeping close-up surfaces crisp. Best for 4-8 GB GPUs.'
+    - Language: French
+      String: '{0}: Degrades mid/far background textures ~35% earlier while keeping close-up surfaces crisp. Best for 4-8 GB GPUs.'
+    - Language: Italian
+      String: '{0}: Degrades mid/far background textures ~35% earlier while keeping close-up surfaces crisp. Best for 4-8 GB GPUs.'
+    - Language: Japanese
+      String: '{0}: Degrades mid/far background textures ~35% earlier while keeping close-up surfaces crisp. Best for 4-8 GB GPUs.'
+    - Language: Polish
+      String: '{0}: Degrades mid/far background textures ~35% earlier while keeping close-up surfaces crisp. Best for 4-8 GB GPUs.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Degrada texturas de média/longa distância ~35% mais cedo mantendo o primeiro plano nítido. Ideal para GPUs de 4-8 GB.'
+    - Language: Russian
+      String: '{0}: Снижает качество дальних текстур на ~35% раньше, сохраняя чёткость вблизи. Лучше для 4–8 ГБ VRAM.'
+    - Language: ChineseSimplified
+      String: '{0}: Degrades mid/far background textures ~35% earlier while keeping close-up surfaces crisp. Best for 4-8 GB GPUs.'
+  SettingValue: 1
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'NEAR — MAX VRAM SAVINGS (0.65x)'
+    - Language: English
+      String: 'NEAR — MAX VRAM SAVINGS (0.65x)'
+    - Language: Spanish
+      String: 'NEAR — MAX VRAM SAVINGS (0.65x)'
+    - Language: French
+      String: 'NEAR — MAX VRAM SAVINGS (0.65x)'
+    - Language: Italian
+      String: 'NEAR — MAX VRAM SAVINGS (0.65x)'
+    - Language: Japanese
+      String: 'NEAR — MAX VRAM SAVINGS (0.65x)'
+    - Language: Polish
+      String: 'NEAR — MAX VRAM SAVINGS (0.65x)'
+    - Language: Portuguese_Brazil
+      String: 'CURTO — ECONOMIA MÁXIMA DE VRAM (0.65x)'
+    - Language: Russian
+      String: 'БЛИЗКО — МАКС. ЭКОНОМИЯ VRAM (0.65x)'
+    - Language: ChineseSimplified
+      String: 'NEAR — MAX VRAM SAVINGS (0.65x)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Standard Starfield distance and screen-size curve (12.5 / 25 / 50 / 100 m).'
+    - Language: English
+      String: '{0}: Standard Starfield distance and screen-size curve (12.5 / 25 / 50 / 100 m).'
+    - Language: Spanish
+      String: '{0}: Standard Starfield distance and screen-size curve (12.5 / 25 / 50 / 100 m).'
+    - Language: French
+      String: '{0}: Standard Starfield distance and screen-size curve (12.5 / 25 / 50 / 100 m).'
+    - Language: Italian
+      String: '{0}: Standard Starfield distance and screen-size curve (12.5 / 25 / 50 / 100 m).'
+    - Language: Japanese
+      String: '{0}: Standard Starfield distance and screen-size curve (12.5 / 25 / 50 / 100 m).'
+    - Language: Polish
+      String: '{0}: Standard Starfield distance and screen-size curve (12.5 / 25 / 50 / 100 m).'
+    - Language: Portuguese_Brazil
+      String: '{0}: Curva padrão de distância e tamanho em tela do Starfield (12.5 / 25 / 50 / 100 m).'
+    - Language: Russian
+      String: '{0}: Стандартная кривая дальности Starfield (12.5 / 25 / 50 / 100 м).'
+    - Language: ChineseSimplified
+      String: '{0}: Standard Starfield distance and screen-size curve (12.5 / 25 / 50 / 100 m).'
+  SettingValue: 2
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'BALANCED — VANILLA (1.0x)'
+    - Language: English
+      String: 'BALANCED — VANILLA (1.0x)'
+    - Language: Spanish
+      String: 'BALANCED — VANILLA (1.0x)'
+    - Language: French
+      String: 'BALANCED — VANILLA (1.0x)'
+    - Language: Italian
+      String: 'BALANCED — VANILLA (1.0x)'
+    - Language: Japanese
+      String: 'BALANCED — VANILLA (1.0x)'
+    - Language: Polish
+      String: 'BALANCED — VANILLA (1.0x)'
+    - Language: Portuguese_Brazil
+      String: 'EQUILIBRADO — VANILLA (1.0x)'
+    - Language: Russian
+      String: 'СБАЛАНСИРОВАННО — СТАНДАРТ (1.0x)'
+    - Language: ChineseSimplified
+      String: 'BALANCED — VANILLA (1.0x)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Keeps high-detail textures 50% further away (18.8 / 37.5 / 75 / 150 m). Recommended for 10-12 GB GPUs.'
+    - Language: English
+      String: '{0}: Keeps high-detail textures 50% further away (18.8 / 37.5 / 75 / 150 m). Recommended for 10-12 GB GPUs.'
+    - Language: Spanish
+      String: '{0}: Keeps high-detail textures 50% further away (18.8 / 37.5 / 75 / 150 m). Recommended for 10-12 GB GPUs.'
+    - Language: French
+      String: '{0}: Keeps high-detail textures 50% further away (18.8 / 37.5 / 75 / 150 m). Recommended for 10-12 GB GPUs.'
+    - Language: Italian
+      String: '{0}: Keeps high-detail textures 50% further away (18.8 / 37.5 / 75 / 150 m). Recommended for 10-12 GB GPUs.'
+    - Language: Japanese
+      String: '{0}: Keeps high-detail textures 50% further away (18.8 / 37.5 / 75 / 150 m). Recommended for 10-12 GB GPUs.'
+    - Language: Polish
+      String: '{0}: Keeps high-detail textures 50% further away (18.8 / 37.5 / 75 / 150 m). Recommended for 10-12 GB GPUs.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Mantém texturas detalhadas 50% mais longe (18.8 / 37.5 / 75 / 150 m). Recomendado para GPUs de 10-12 GB.'
+    - Language: Russian
+      String: '{0}: Сохраняет чёткость текстур на 50% дальше (18.8 / 37.5 / 75 / 150 м). Рекомендуется для 10–12 ГБ VRAM.'
+    - Language: ChineseSimplified
+      String: '{0}: Keeps high-detail textures 50% further away (18.8 / 37.5 / 75 / 150 m). Recommended for 10-12 GB GPUs.'
+  SettingValue: 3
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'FAR — EXTENDED SHARPNESS (1.5x)'
+    - Language: English
+      String: 'FAR — EXTENDED SHARPNESS (1.5x)'
+    - Language: Spanish
+      String: 'FAR — EXTENDED SHARPNESS (1.5x)'
+    - Language: French
+      String: 'FAR — EXTENDED SHARPNESS (1.5x)'
+    - Language: Italian
+      String: 'FAR — EXTENDED SHARPNESS (1.5x)'
+    - Language: Japanese
+      String: 'FAR — EXTENDED SHARPNESS (1.5x)'
+    - Language: Polish
+      String: 'FAR — EXTENDED SHARPNESS (1.5x)'
+    - Language: Portuguese_Brazil
+      String: 'LONGE — NITIDEZ ESTENDIDA (1.5x)'
+    - Language: Russian
+      String: 'ДАЛЕКО — РАСШИРЕННАЯ ЧЁТКОСТЬ (1.5x)'
+    - Language: ChineseSimplified
+      String: 'FAR — EXTENDED SHARPNESS (1.5x)'
+  RewardValue: 0
+- Description:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: '{0}: Doubles full and mid-resolution reach (25 / 50 / 100 / 200 m). Recommended for 16 GB+ GPUs.'
+    - Language: English
+      String: '{0}: Doubles full and mid-resolution reach (25 / 50 / 100 / 200 m). Recommended for 16 GB+ GPUs.'
+    - Language: Spanish
+      String: '{0}: Doubles full and mid-resolution reach (25 / 50 / 100 / 200 m). Recommended for 16 GB+ GPUs.'
+    - Language: French
+      String: '{0}: Doubles full and mid-resolution reach (25 / 50 / 100 / 200 m). Recommended for 16 GB+ GPUs.'
+    - Language: Italian
+      String: '{0}: Doubles full and mid-resolution reach (25 / 50 / 100 / 200 m). Recommended for 16 GB+ GPUs.'
+    - Language: Japanese
+      String: '{0}: Doubles full and mid-resolution reach (25 / 50 / 100 / 200 m). Recommended for 16 GB+ GPUs.'
+    - Language: Polish
+      String: '{0}: Doubles full and mid-resolution reach (25 / 50 / 100 / 200 m). Recommended for 16 GB+ GPUs.'
+    - Language: Portuguese_Brazil
+      String: '{0}: Dobra o alcance em resolução máxima e média (25 / 50 / 100 / 200 m). Recomendado para GPUs de 16 GB+.'
+    - Language: Russian
+      String: '{0}: Удваивает дальность высокого и среднего разрешения (25 / 50 / 100 / 200 м). Для 16 ГБ+ VRAM.'
+    - Language: ChineseSimplified
+      String: '{0}: Doubles full and mid-resolution reach (25 / 50 / 100 / 200 m). Recommended for 16 GB+ GPUs.'
+  SettingValue: 4
+  Name:
+    TargetLanguage: English
+    Values:
+    - Language: German
+      String: 'ULTRA FAR — MAX DISTANCE (2.0x)'
+    - Language: English
+      String: 'ULTRA FAR — MAX DISTANCE (2.0x)'
+    - Language: Spanish
+      String: 'ULTRA FAR — MAX DISTANCE (2.0x)'
+    - Language: French
+      String: 'ULTRA FAR — MAX DISTANCE (2.0x)'
+    - Language: Italian
+      String: 'ULTRA FAR — MAX DISTANCE (2.0x)'
+    - Language: Japanese
+      String: 'ULTRA FAR — MAX DISTANCE (2.0x)'
+    - Language: Polish
+      String: 'ULTRA FAR — MAX DISTANCE (2.0x)'
+    - Language: Portuguese_Brazil
+      String: 'MUITO LONGE — ALCANCE MÁXIMO (2.0x)'
+    - Language: Russian
+      String: 'ОЧЕНЬ ДАЛЕКО — МАКС. ДАЛЬНОСТЬ (2.0x)'
+    - Language: ChineseSimplified
+      String: 'ULTRA FAR — MAX DISTANCE (2.0x)'
+  RewardValue: 0

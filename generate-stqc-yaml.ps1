@@ -3,7 +3,7 @@
     Generates the minimal, zero-conflict STQC (Starfield Texture Quality Control) ESM YAML tree:
       - Zero vanilla overrides (Light Master + Localized)
       - 1 localized Gameplay Options Group (STQC_GPOG_Main)
-      - 5 localized Gameplay Options (EN + PT-BR + RU + all official Starfield locales),
+      - 6 localized Gameplay Options (EN + PT-BR + RU + all official Starfield locales),
         pre-configured with safe 6-8 GB VRAM defaults (Low 1K)
       - 1 localized DLL-missing warning message
       - 1 ultra-thin StartGameEnabled Bridge Quest with Player ReferenceAlias
@@ -181,6 +181,7 @@ Options:
   - 000803:$modKey
   - 000804:$modKey
   - 000805:$modKey
+  - 000806:$modKey
 "@
 Write-Utf8NoBom (Join-Path $srcDir "GameplayOptionsGroups\STQC_GPOG_Main - 000800_$modKey.yaml") $gpogYaml
 
@@ -494,6 +495,67 @@ Write-GameplayOption `
     )
 
 # ---------------------------------------------------------------------------
+# 7b. Gameplay Option 6: Texture Distance Reach (000806)
+# ---------------------------------------------------------------------------
+Write-GameplayOption `
+    -FormIdHex "000806" `
+    -EditorId "STQC_Opt_DistanceReach" `
+    -NameEn "STQC: Texture Distance Reach" `
+    -NamePt "STQC: Alcance de Texturas por Distância" `
+    -NameRu "STQC: Дальность детализации текстур" `
+    -DescHeaderEn "Controls how far from the camera textures stay at high resolution before dropping mip levels. Scales fLODDegradeDistance and fTextureDegradeScreenSize live." `
+    -DescHeaderPt "Controla a que distância da câmera as texturas mantêm alta resolução antes de cair de mipmap. Ajusta fLODDegradeDistance e fTextureDegradeScreenSize em tempo real." `
+    -DescHeaderRu "Управляет расстоянием от камеры, на котором текстуры сохраняют высокое разрешение до снижения мип-уровня." `
+    -DefaultVal 0 `
+    -Choices @(
+        @{
+            Val    = 0
+            NameEn = "AUTO — FOLLOWS PRESET (DEFAULT)"
+            NamePt = "AUTOMÁTICO — SEGUE O PERFIL (PADRÃO)"
+            NameRu = "АВТО — ПО ПРОФИЛЮ (ПО УМОЛЧ.)"
+            DescEn = "Uses the active preset/VRAM policy curve (1.0x standard, 2.0x on Ultra / High VRAM 16 GB+)."
+            DescPt = "Usa a curva do perfil/política de VRAM ativo (1.0x padrão, 2.0x em Ultra / High VRAM 16 GB+)."
+            DescRu = "Использует кривую выбранного профиля/VRAM (1.0x стандарт, 2.0x для Ultra / 16 ГБ+)."
+        },
+        @{
+            Val    = 1
+            NameEn = "NEAR — MAX VRAM SAVINGS (0.65x)"
+            NamePt = "CURTO — ECONOMIA MÁXIMA DE VRAM (0.65x)"
+            NameRu = "БЛИЗКО — МАКС. ЭКОНОМИЯ VRAM (0.65x)"
+            DescEn = "Degrades mid/far background textures ~35% earlier while keeping close-up surfaces crisp. Best for 4-8 GB GPUs."
+            DescPt = "Degrada texturas de média/longa distância ~35% mais cedo mantendo o primeiro plano nítido. Ideal para GPUs de 4-8 GB."
+            DescRu = "Снижает качество дальних текстур на ~35% раньше, сохраняя чёткость вблизи. Лучше для 4–8 ГБ VRAM."
+        },
+        @{
+            Val    = 2
+            NameEn = "BALANCED — VANILLA (1.0x)"
+            NamePt = "EQUILIBRADO — VANILLA (1.0x)"
+            NameRu = "СБАЛАНСИРОВАННО — СТАНДАРТ (1.0x)"
+            DescEn = "Standard Starfield distance and screen-size curve (12.5 / 25 / 50 / 100 m)."
+            DescPt = "Curva padrão de distância e tamanho em tela do Starfield (12.5 / 25 / 50 / 100 m)."
+            DescRu = "Стандартная кривая дальности Starfield (12.5 / 25 / 50 / 100 м)."
+        },
+        @{
+            Val    = 3
+            NameEn = "FAR — EXTENDED SHARPNESS (1.5x)"
+            NamePt = "LONGE — NITIDEZ ESTENDIDA (1.5x)"
+            NameRu = "ДАЛЕКО — РАСШИРЕННАЯ ЧЁТКОСТЬ (1.5x)"
+            DescEn = "Keeps high-detail textures 50% further away (18.8 / 37.5 / 75 / 150 m). Recommended for 10-12 GB GPUs."
+            DescPt = "Mantém texturas detalhadas 50% mais longe (18.8 / 37.5 / 75 / 150 m). Recomendado para GPUs de 10-12 GB."
+            DescRu = "Сохраняет чёткость текстур на 50% дальше (18.8 / 37.5 / 75 / 150 м). Рекомендуется для 10–12 ГБ VRAM."
+        },
+        @{
+            Val    = 4
+            NameEn = "ULTRA FAR — MAX DISTANCE (2.0x)"
+            NamePt = "MUITO LONGE — ALCANCE MÁXIMO (2.0x)"
+            NameRu = "ОЧЕНЬ ДАЛЕКО — МАКС. ДАЛЬНОСТЬ (2.0x)"
+            DescEn = "Doubles full and mid-resolution reach (25 / 50 / 100 / 200 m). Recommended for 16 GB+ GPUs."
+            DescPt = "Dobra o alcance em resolução máxima e média (25 / 50 / 100 / 200 m). Recomendado para GPUs de 16 GB+."
+            DescRu = "Удваивает дальность высокого и среднего разрешения (25 / 50 / 100 / 200 м). Для 16 ГБ+ VRAM."
+        }
+    )
+
+# ---------------------------------------------------------------------------
 # 8. Localized Warning Message: DLL Missing (000810)
 # ---------------------------------------------------------------------------
 $msgDllMissing = @"
@@ -533,6 +595,9 @@ VirtualMachineAdapter:
     - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Opt_LargeTextureOverride
       Object: 000805:$modKey
+    - MutagenObjectType: ScriptObjectProperty
+      Name: STQC_Opt_DistanceReach
+      Object: 000806:$modKey
     - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Msg_DllMissing
       Object: 000810:$modKey

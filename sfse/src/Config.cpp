@@ -21,6 +21,10 @@
 #include "ModulePath.h"
 #include "Version.h"
 
+#include <charconv>
+#include <cmath>
+#include <cstdio>
+
 #include <optional>
 
 namespace STQC
@@ -42,7 +46,7 @@ namespace STQC
 				return false;
 			}
 			const std::string_view tag(signature, sizeof(signature));
-			return tag == "STQC1 " || tag == "STQC2 ";
+			return tag == "STQC1 " || tag == "STQC2 " || tag == "STQC3 ";
 		}
 
 		std::optional<std::int64_t> IniRevision(const std::filesystem::path& a_ini)
@@ -72,9 +76,10 @@ namespace STQC
 			if (!out) {
 				return false;
 			}
-			out << "STQC2 " << *revision << ' ' << a_settings.textureQuality << ' '
+			out << "STQC3 " << *revision << ' ' << a_settings.textureQuality << ' '
 			    << a_settings.streamingSpeed << ' ' << a_settings.vramPolicy << ' '
-			    << a_settings.mipBias << ' ' << a_settings.largeTextureOverride << " END\n";
+			    << a_settings.mipBias << ' ' << a_settings.largeTextureOverride << ' '
+			    << a_settings.distanceReach << " END\n";
 			out.close();
 			if (out) {
 				std::filesystem::rename(temp, path, ec);
@@ -103,10 +108,14 @@ namespace STQC
 			std::string tag, end;
 			std::int64_t revision{};
 			int q{}, s{}, v{}, m{};
-			int mode = a_settings.largeTextureOverride;
+			int mode  = a_settings.largeTextureOverride;
+			int reach = a_settings.distanceReach;
 			if (!(in >> tag >> revision >> q >> s >> v >> m) ||
-			    (tag != "STQC1" && tag != "STQC2") || (tag == "STQC2" && !(in >> mode)) ||
+			    (tag != "STQC1" && tag != "STQC2" && tag != "STQC3") ||
+			    ((tag == "STQC2" || tag == "STQC3") && !(in >> mode)) ||
+			    (tag == "STQC3" && !(in >> reach)) ||
 			    !(in >> end) || end != "END" || revision != IniRevision(a_ini) || mode < 0 || mode > 2 ||
+			    reach < 0 || reach > 4 ||
 			    q < 0 || q > 5 || s < 0 || s > 4 || v < 0 || v > 5 || m < 0 || m > 4) {
 				REX::WARN("STQC: Ignoring stale or invalid menu options in '{}'.", PathToUtf8(path));
 				return;
@@ -116,6 +125,7 @@ namespace STQC
 			a_settings.vramPolicy = v;
 			a_settings.mipBias = m;
 			a_settings.largeTextureOverride = mode;
+			a_settings.distanceReach = reach;
 			REX::INFO("STQC: Restored menu options from '{}'.", PathToUtf8(path));
 		}
 
@@ -183,6 +193,27 @@ namespace STQC
 			} catch (...) {
 				return a_default;
 			}
+		}
+
+		[[nodiscard]] float ParseFloat(std::string_view a_val, float a_default, float a_min, float a_max)
+		{
+			const auto s = Trim(a_val);
+			if (s.empty()) {
+				return a_default;
+			}
+			float value = a_default;
+			const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), value);
+			if (ec != std::errc{} || ptr != s.data() + s.size() || !std::isfinite(value)) {
+				return a_default;
+			}
+			return std::clamp(value, a_min, a_max);
+		}
+
+		[[nodiscard]] std::string FormatFloat2(float a_val)
+		{
+			char buf[32]{};
+			std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(a_val));
+			return std::string{ buf };
 		}
 	}
 
@@ -260,6 +291,12 @@ namespace STQC
 						loaded.protectSignageOnVeryLow = ParseBool(val, loaded.protectSignageOnVeryLow);
 					} else if (key == "bprotectherotextures") {
 						loaded.protectHeroTextures = ParseBool(val, loaded.protectHeroTextures);
+					} else if (key == "bcameraawaretextures") {
+						loaded.cameraAwareTextures = ParseBool(val, loaded.cameraAwareTextures);
+					} else if (key == "ffirstpersonreachscale") {
+						loaded.firstPersonReachScale = ParseFloat(val, loaded.firstPersonReachScale, 0.50f, 2.00f);
+					} else if (key == "fthirdpersonreachscale") {
+						loaded.thirdPersonReachScale = ParseFloat(val, loaded.thirdPersonReachScale, 0.50f, 2.00f);
 					} else if (key == "bupscalerawaremipbias") {
 						loaded.upscalerAwareMipBias = ParseBool(val, loaded.upscalerAwareMipBias);
 					} else if (key == "iforceanisotropic") {
@@ -292,6 +329,8 @@ namespace STQC
 						loaded.mipBias = ParseInt(val, loaded.mipBias, 0, 4);
 					} else if (key == "ilargetextureoverride") {
 						loaded.largeTextureOverride = ParseInt(val, loaded.largeTextureOverride, 0, 2);
+					} else if (key == "idistancereach") {
+						loaded.distanceReach = ParseInt(val, loaded.distanceReach, 0, 4);
 					}
 				}
 			}
@@ -306,13 +345,16 @@ namespace STQC
 		}
 
 		REX::INFO(
-			"STQC: Loaded config from '{}' (enabled={}, autoSave={}, smartCap={}, protectSignage={}, protectHero={}, smartMipBias={}, forceAF={}x(layered={}), ddsCache={}, ddsDynRes={}, keepUpscaler={}, menuLagFix={}({}ms), vramWatchdog={}({}ms), purgeVK=0x{:X}, autoPurge={}, purgeDlssStrat={}, freezeSampler={}, quality={}, speed={}, vramPolicy={}, mipBias={}, largeTextureOverride={})",
+			"STQC: Loaded config from '{}' (enabled={}, autoSave={}, smartCap={}, protectSignage={}, protectHero={}, camAware={}(1P={:.2f}x,3P={:.2f}x), smartMipBias={}, forceAF={}x(layered={}), ddsCache={}, ddsDynRes={}, keepUpscaler={}, menuLagFix={}({}ms), vramWatchdog={}({}ms), purgeVK=0x{:X}, autoPurge={}, purgeDlssStrat={}, freezeSampler={}, quality={}, speed={}, vramPolicy={}, mipBias={}, largeTextureOverride={}, distanceReach={})",
 			PathToUtf8(iniPath),
 			loaded.enabled,
 			loaded.autoSaveFromMenu,
 			loaded.enableSmartPixelCap,
 			loaded.protectSignageOnVeryLow,
 			loaded.protectHeroTextures,
+			loaded.cameraAwareTextures,
+			loaded.firstPersonReachScale,
+			loaded.thirdPersonReachScale,
 			loaded.upscalerAwareMipBias,
 			loaded.forceAnisotropic,
 			loaded.forceLayeredAnisotropic,
@@ -331,7 +373,8 @@ namespace STQC
 			loaded.streamingSpeed,
 			loaded.vramPolicy,
 			loaded.mipBias,
-			loaded.largeTextureOverride);
+			loaded.largeTextureOverride,
+			loaded.distanceReach);
 	}
 
 	bool Config::Save() const
@@ -365,8 +408,13 @@ namespace STQC
 		    << "bEnableSmartPixelCap = " << (snap.enableSmartPixelCap ? 1 : 0) << "\n"
 		    << "; Protect Signage/Kiosks/Billboards/Posters/Screens on Very Low (keeps 1K quality)\n"
 		    << "bProtectSignageOnVeryLow = " << (snap.protectSignageOnVeryLow ? 1 : 0) << "\n"
-		    << "; Protect Hero textures (1st-person weapons, NPC faces/eyes, ship cockpits) against aggressive caps\n"
+		    << "; Protect Hero textures (faces/eyes, cockpits; weapons in 1st-person, spacesuits/apparel in 3rd-person)\n"
 		    << "bProtectHeroTextures = " << (snap.protectHeroTextures ? 1 : 0) << "\n"
+		    << "; Camera-Aware 1st-Person vs 3rd-Person mode: swaps Hero priority (weapons vs spacesuits/apparel)\n"
+		    << "; and applies separate distance-reach multipliers (3rd-person auto-clamped <=1.0x under >=88% VRAM)\n"
+		    << "bCameraAwareTextures = " << (snap.cameraAwareTextures ? 1 : 0) << "\n"
+		    << "fFirstPersonReachScale = " << FormatFloat2(snap.firstPersonReachScale) << "\n"
+		    << "fThirdPersonReachScale = " << FormatFloat2(snap.thirdPersonReachScale) << "\n"
 		    << "; Clamp negative MipBias automatically on low upscaler render scales to prevent DLSS/FSR/XeSS shimmer\n"
 		    << "bUpscalerAwareMipBias = " << (snap.upscalerAwareMipBias ? 1 : 0) << "\n"
 		    << "; Force Anisotropic Filtering (0=Game Default, 1..16=Enforce fMaxAnisotropy + live sampler rebuild)\n"
@@ -405,7 +453,9 @@ namespace STQC
 		    << "; 0=Soft(+0.50), 1=Default(0.00), 2=Sharp(-0.25), 3=VerySharp(-0.50), 4=Maximum(-0.75)\n"
 		    << "iMipBias = " << snap.mipBias << "\n"
 		    << "; Bypass preset caps and offsets for 4K+ textures (0=Off, 1=Space only, 2=Always)\n"
-		    << "iLargeTextureOverride = " << snap.largeTextureOverride << "\n";
+		    << "iLargeTextureOverride = " << snap.largeTextureOverride << "\n"
+		    << "; Texture distance reach (0=Auto/Preset, 1=Near 0.65x, 2=Balanced 1.0x, 3=Far 1.5x, 4=UltraFar 2.0x)\n"
+		    << "iDistanceReach = " << snap.distanceReach << "\n";
 
 		out.close();
 		if (!out.good()) {
@@ -418,8 +468,8 @@ namespace STQC
 			std::error_code ec;
 			std::filesystem::remove(pending, ec);
 		}
-		REX::INFO("STQC: Saved settings in-place to '{}' (quality={}, speed={}, vramPolicy={}, mipBias={}, largeTextureOverride={}).",
-			PathToUtf8(iniPath), snap.textureQuality, snap.streamingSpeed, snap.vramPolicy, snap.mipBias, snap.largeTextureOverride);
+		REX::INFO("STQC: Saved settings in-place to '{}' (quality={}, speed={}, vramPolicy={}, mipBias={}, largeTextureOverride={}, distanceReach={}).",
+			PathToUtf8(iniPath), snap.textureQuality, snap.streamingSpeed, snap.vramPolicy, snap.mipBias, snap.largeTextureOverride, snap.distanceReach);
 		return true;
 	}
 
@@ -434,7 +484,8 @@ namespace STQC
 		std::int32_t a_streamingSpeed,
 		std::int32_t a_vramPolicy,
 		std::int32_t a_mipBias,
-		std::int32_t a_largeTextureOverride)
+		std::int32_t a_largeTextureOverride,
+		std::int32_t a_distanceReach)
 	{
 		std::scoped_lock lock{ _mutex };
 		bool changed = false;
@@ -450,6 +501,7 @@ namespace STQC
 		update(_settings.vramPolicy, a_vramPolicy, 5);
 		update(_settings.mipBias, a_mipBias, 4);
 		update(_settings.largeTextureOverride, a_largeTextureOverride, 2);
+		update(_settings.distanceReach, a_distanceReach, 4);
 		return changed;
 	}
 }

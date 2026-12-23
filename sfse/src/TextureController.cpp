@@ -268,6 +268,41 @@ namespace STQC
 			break;
 		}
 
+		// 3b. v3.3 Texture Distance Reach multiplier (0=Auto/Preset, 1=Near 0.65x, 2=Balanced 1.0x, 3=Far 1.5x, 4=UltraFar 2.0x)
+		// Only overrides screenSize/lodDist when hooks are active so fallback no-hook curves stay intact.
+		if (hooksActive) {
+			float reachScale = 0.0f;
+			switch (std::clamp(a_settings.distanceReach, 0, 4)) {
+			case 1:
+				reachScale = 0.65f;
+				break;
+			case 2:
+				reachScale = 1.00f;
+				break;
+			case 3:
+				reachScale = 1.50f;
+				break;
+			case 4:
+				reachScale = 2.00f;
+				break;
+			case 0:
+			default:
+				break;
+			}
+			if (reachScale > 0.0f) {
+				constexpr std::array<float, 4> kBaseScreen{ 0.10f, 0.05f, 0.025f, 0.0125f };
+				constexpr std::array<float, 4> kBaseDist{ 12.5f, 25.0f, 50.0f, 100.0f };
+				p.distanceReachScale = reachScale;
+				for (std::size_t i = 0; i < 4; ++i) {
+					p.degradeScreenSize[i]  = std::clamp(kBaseScreen[i] / reachScale, 0.004f, 0.50f);
+					p.lodDegradeDistance[i] = std::clamp(kBaseDist[i] * reachScale, 4.0f, 400.0f);
+				}
+			} else {
+				// Auto: reflect effective reach (Ultra/HighVRAM expands screenSize 2x)
+				p.distanceReachScale = (p.degradeScreenSize[0] <= 0.06f) ? 2.0f : 1.0f;
+			}
+		}
+
 		// Scale fTextureProcessTime:Textures (vanilla 2.0 ms QPC upload cutoff at 0x1428F7E40)
 		// proportionally to the active streaming speed so fast presets aren't throttled.
 		if (p.maxIncreasePerIterMB >= 512u) {
@@ -346,6 +381,13 @@ namespace STQC
 			EngineHooks::SetDegradeMode(-1, 0, false, false);
 			EngineHooks::SetMenuLagFixConfig(false, 0, a_settings.debugLog);
 			EngineHooks::SetVramWatchdogConfig(false, 3000, a_settings.debugLog);
+			EngineHooks::SetCameraReachConfig(
+				false,
+				1.0f,
+				1.0f,
+				{ 0.10f, 0.05f, 0.025f, 0.0125f },
+				{ 12.5f, 25.0f, 50.0f, 100.0f },
+				false);
 			EngineHooks::RestoreMemoryPosturingIfNeeded();
 			EngineHooks::SetKeepUpscalerInMenusMode(0);
 			EngineHooks::SetFreezeStackSamplerEnabled(false);
@@ -467,6 +509,13 @@ namespace STQC
 			a_settings.enableVramWatchdog,
 			static_cast<std::uint32_t>(std::clamp(a_settings.vramWatchdogHoldMs, 1000, 15000)),
 			dbg);
+		EngineHooks::SetCameraReachConfig(
+			a_settings.cameraAwareTextures && EngineHooks::AreDegradeHooksActive(),
+			a_settings.firstPersonReachScale,
+			a_settings.thirdPersonReachScale,
+			p.degradeScreenSize,
+			p.lodDegradeDistance,
+			dbg);
 		EngineHooks::SetPurgeConfig(
 			a_settings.purgeHotkeyVK,
 			a_settings.autoPurgeOnLockup,
@@ -483,7 +532,7 @@ namespace STQC
 			(keepUpscalerMode == 1) ? "always:ON" : "off";
 
 		REX::INFO(
-			"STQC: Applied [{}] ({}) -> {}/{} settings | smartCap={} (tier={}, signage1K={}, heroProt={}, fallbackOff={:+d}, warmCache={}, hooks={}), keepUpscalerInMenus={} (upscaler={}[{}], dlss={}.{}.{}, ovr={}, fg={}), purgeDlssStrat={}, menuFix={}({}ms), watchdog={}({}ms), defDeg={}, screenSize=[{:.4f}, {:.4f}, {:.4f}, {:.4f}], lodDist=[{:.1f}, {:.1f}, {:.1f}, {:.1f}], speed=+{}/-{} MB (procTime={:.1f}ms), ignoreBudget={}, free/under={}/{} MB (upgTarget={:.2f}), ddsRes=(dyn={},minGpu={}KB,cache={}), af={:.0f}x(rebuilt={},layered={}), mipBias={:+.2f}{}",
+			"STQC: Applied [{}] ({}) -> {}/{} settings | smartCap={} (tier={}, signage1K={}, heroProt={}, camAware={}(1P={:.2f}x,3P={:.2f}x), fallbackOff={:+d}, warmCache={}, hooks={}), keepUpscalerInMenus={} (upscaler={}[{}], dlss={}.{}.{}, ovr={}, fg={}), purgeDlssStrat={}, menuFix={}({}ms), watchdog={}({}ms), defDeg={}, reach={:.2f}x screenSize=[{:.4f}, {:.4f}, {:.4f}, {:.4f}], lodDist=[{:.1f}, {:.1f}, {:.1f}, {:.1f}], speed=+{}/-{} MB (procTime={:.1f}ms), ignoreBudget={}, free/under={}/{} MB (upgTarget={:.2f}), ddsRes=(dyn={},minGpu={}KB,cache={}), af={:.0f}x(rebuilt={},layered={}), mipBias={:+.2f}{}",
 			p.presetName,
 			a_reason,
 			ok,
@@ -492,6 +541,9 @@ namespace STQC
 			p.smartCapTier,
 			a_settings.protectSignageOnVeryLow,
 			a_settings.protectHeroTextures,
+			a_settings.cameraAwareTextures,
+			a_settings.firstPersonReachScale,
+			a_settings.thirdPersonReachScale,
 			p.degradeOffset,
 			allowWarmOffscreenCache,
 			EngineHooks::AreDegradeHooksActive(),
@@ -509,6 +561,7 @@ namespace STQC
 			EngineHooks::IsVramWatchdogActive(),
 			a_settings.vramWatchdogHoldMs,
 			p.defaultDegradeLevel,
+			p.distanceReachScale,
 			p.degradeScreenSize[0],
 			p.degradeScreenSize[1],
 			p.degradeScreenSize[2],

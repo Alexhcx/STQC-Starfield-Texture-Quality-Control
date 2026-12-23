@@ -24,10 +24,12 @@
 #include "hooks/CodeBuf.h"
 #include "TextureController.h"
 #include "RE/B/BSCRC32.h"
+#include "RE/P/PlayerCamera.h"
 #include "SFSE/Logger.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <d3d12.h>
 #include <dxgi1_4.h>
@@ -112,22 +114,30 @@ namespace STQC
 
 		// Packed 32-bit per-handle Smart Cap entry:
 		//  bits  0..6 : minDeg512 (smallest chunk with pixels <= 512*512; max 7)
+		//  bit   7    : 1st-person weapon hero tier (textures/weapons/...)
 		//  bits  8..14: minDeg1K  (smallest chunk with pixels <= 1024*1024; max 7)
+		//  bit  15    : 3rd-person character apparel/spacesuit hero tier (active only in 3rd-person)
 		//  bits 16..22: minDeg2K  (smallest chunk with pixels <= 2048*2048; max 7)
-		//  bit  23    : hero priority tier (1st-person weapons, NPC faces/eyes, ship cockpits)
+		//  bit  23    : core hero priority tier (NPC/player faces, eyes, heads, ship cockpits — always active)
 		//  bit  24    : valid (1 = populated)
 		//  bits 25..26: native resolution bucket (0=<=512px, 1=1K, 2=2K, 3=4K+)
 		//  bit  27    : source (1=exact BA2 header, 0=gpuResource/DDS fallback)
 		//  bit  28    : protected signage/kiosk/billboard/poster/screen/decal (promoted to 1K on Very Low)
 		//  bits 29..31: live currentDegrade (0..7) captured whenever BindTexDesc binds a new mip
-		constexpr std::uint32_t kEntryHeroBit      = 1u << 23;
-		constexpr std::uint32_t kEntryValidBit     = 1u << 24;
-		constexpr std::uint32_t kEntrySourceBA2    = 1u << 27;
-		constexpr std::uint32_t kEntryProtectedBit = 1u << 28;
-		constexpr std::uint32_t kEntryCurDegMask   = 7u << 29;
+		constexpr std::uint32_t kEntryWeaponHeroBit      = 1u << 7;
+		constexpr std::uint32_t kEntryThirdPersonHeroBit = 1u << 15;
+		constexpr std::uint32_t kEntryHeroBit            = 1u << 23;
+		constexpr std::uint32_t kEntryValidBit           = 1u << 24;
+		constexpr std::uint32_t kEntrySourceBA2          = 1u << 27;
+		constexpr std::uint32_t kEntryProtectedBit       = 1u << 28;
+		constexpr std::uint32_t kEntryCurDegMask         = 7u << 29;
+		constexpr std::uint32_t kEntryAllProtectedBits =
+			kEntryProtectedBit | kEntryHeroBit | kEntryWeaponHeroBit | kEntryThirdPersonHeroBit;
 
 		constexpr std::uint8_t kProtFlagSignage = 1u << 0;
 		constexpr std::uint8_t kProtFlagHero    = 1u << 1;
+		constexpr std::uint8_t kProtFlagWeapon  = 1u << 2;
+		constexpr std::uint8_t kProtFlagApparel = 1u << 3;
 
 		[[nodiscard]] constexpr std::uint32_t PackCapEntry(
 			std::uint8_t a_min512,
@@ -216,6 +226,8 @@ namespace STQC
 		std::atomic<std::uint64_t>                  g_signagePromotedHits{ 0 };
 		std::atomic<std::uint32_t>                  g_scanHeroIndexed{ 0 };
 		std::atomic<std::uint32_t>                  g_runtimeHeroIndexed{ 0 };
+		std::atomic<std::uint32_t>                  g_scanApparelIndexed{ 0 };
+		std::atomic<std::uint32_t>                  g_runtimeApparelIndexed{ 0 };
 		std::atomic<std::uint64_t>                  g_heroPromotedHits{ 0 };
 
 		std::uintptr_t g_exeBase = 0;
@@ -228,6 +240,20 @@ namespace STQC
 		std::atomic<bool>          g_inSpace{ false };
 		std::atomic<bool>          g_protectSignageOnVeryLow{ true };
 		std::atomic<bool>          g_protectHeroTextures{ true };
+		// v3.3 Camera-Aware 1st-Person vs 3rd-Person state (lock-free read by ComputeSmartDegrade)
+		std::atomic<bool>          g_cameraAwareEnabled{ true };
+		std::atomic<bool>          g_cameraInThirdPerson{ false };
+		std::atomic<bool>          g_cameraProbeDisabled{ false };
+		std::atomic<bool>          g_cameraDebugLog{ false };
+		std::mutex                 g_cameraReachMutex;
+		float                      g_firstPersonReachScale{ 1.00f };
+		float                      g_thirdPersonReachScale{ 1.25f };
+		float                      g_appliedCameraReachScale{ 1.00f };
+		bool                       g_cameraBaseCurvesValid{ false };
+		bool                       g_cameraVramClamped{ false };
+		std::uint32_t              g_cameraUnknownPolls{ 0 };
+		std::array<float, 4>       g_cameraBaseScreenSize{ 0.10f, 0.05f, 0.025f, 0.0125f };
+		std::array<float, 4>       g_cameraBaseLodDist{ 12.5f, 25.0f, 50.0f, 100.0f };
 		std::atomic<bool>          g_warmOffscreenRequested{ false };
 		std::atomic<std::int32_t>  g_offscreenMaxDeg{ kOffscreenWarmOff };  // 1=FullWarm, 2=MedWarm, 0xFF=Off
 		std::atomic<std::int32_t>  g_userDegradeOffset{ 0 };
@@ -580,11 +606,10 @@ namespace STQC
 
 			std::uint8_t flags = 0u;
 
-			// 1. Hero Priority Protection (v3.2 P2):
-			//    Tightly scoped to high-visibility player/dialogue focal assets:
-			//     - 1st-person & character weapons (textures/weapons/...)
-			//     - NPC & player faces, heads, eyes, and facegen customization
-			//     - Ship cockpits & pilot instrument consoles
+			// 1. Hero Priority Protection (v3.2 P2 + v3.3 Camera-Aware split):
+			//     - Core Hero (both 1P & 3P): NPC/player faces, heads, eyes, facegen, ship cockpits
+			//     - Weapon Hero (1P, or always if camera-aware is off): textures/weapons/...
+			//     - Apparel Hero (3P only when camera-aware is on): spacesuits, helmets, packs, clothes
 			const bool isWeapon =
 				p.find("textures/weapons/"sv) != std::string_view::npos ||
 				p.starts_with("weapons/"sv);
@@ -605,8 +630,24 @@ namespace STQC
 				  p.find("cornea"sv) != std::string_view::npos ||
 				  p.find("iris"sv) != std::string_view::npos));
 			const bool isCockpit = p.find("cockpit"sv) != std::string_view::npos;
-			if (isWeapon || isFaceGen || isCockpit) {
+			const bool isApparel =
+				p.find("textures/clothes/"sv) != std::string_view::npos ||
+				p.starts_with("clothes/"sv) ||
+				p.find("textures/armor/"sv) != std::string_view::npos ||
+				p.find("spacesuit"sv) != std::string_view::npos ||
+				p.find("boostpack"sv) != std::string_view::npos ||
+				p.find("backpack"sv) != std::string_view::npos ||
+				p.find("/helmet"sv) != std::string_view::npos ||
+				p.find("helmet_"sv) != std::string_view::npos ||
+				p.find("_helmet"sv) != std::string_view::npos;
+			if (isFaceGen || isCockpit) {
 				flags |= kProtFlagHero;
+			}
+			if (isWeapon) {
+				flags |= kProtFlagWeapon;
+			}
+			if (isApparel) {
+				flags |= kProtFlagApparel;
 			}
 
 			// 2. Signage / Kiosk / Billboard / Poster / Screen / Decal (Signage1K)
@@ -662,7 +703,24 @@ namespace STQC
 		[[nodiscard]] constexpr std::uint32_t ProtectedFlagsToEntryBits(std::uint8_t a_flags) noexcept
 		{
 			return ((a_flags & kProtFlagSignage) ? kEntryProtectedBit : 0u) |
-			       ((a_flags & kProtFlagHero) ? kEntryHeroBit : 0u);
+			       ((a_flags & kProtFlagHero) ? kEntryHeroBit : 0u) |
+			       ((a_flags & kProtFlagWeapon) ? kEntryWeaponHeroBit : 0u) |
+			       ((a_flags & kProtFlagApparel) ? kEntryThirdPersonHeroBit : 0u);
+		}
+
+		[[nodiscard]] bool IsActiveHeroEntry(std::uint32_t a_packed) noexcept
+		{
+			if ((a_packed & kEntryValidBit) == 0u || !g_protectHeroTextures.load(std::memory_order_relaxed)) {
+				return false;
+			}
+			if ((a_packed & kEntryHeroBit) != 0u) {
+				return true;  // Core Hero (faces/eyes/heads/cockpits): always active
+			}
+			const bool cameraAware = g_cameraAwareEnabled.load(std::memory_order_relaxed);
+			if (cameraAware && g_cameraInThirdPerson.load(std::memory_order_relaxed)) {
+				return (a_packed & kEntryThirdPersonHeroBit) != 0u;  // 3rd-person: spacesuits/helmets/packs/apparel
+			}
+			return (a_packed & kEntryWeaponHeroBit) != 0u;  // 1st-person (or camera-aware off): weapons
 		}
 
 		void BeginEarlyBindings() noexcept
@@ -695,7 +753,7 @@ namespace STQC
 					return store();
 				}
 			}
-			if ((a_packed & (kEntryProtectedBit | kEntryHeroBit)) != (kEntryProtectedBit | kEntryHeroBit)) {
+			if ((a_packed & kEntryAllProtectedBits) != kEntryAllProtectedBits) {
 				std::shared_lock lock{ g_protectedIdMutex };
 				if (const auto it = g_protectedTexIds.find(a_key); it != g_protectedTexIds.end()) {
 					a_packed |= ProtectedFlagsToEntryBits(it->second);
@@ -748,8 +806,11 @@ namespace STQC
 			if (added & kProtFlagSignage) {
 				g_runtimeProtectedIndexed.fetch_add(1, std::memory_order_relaxed);
 			}
-			if (added & kProtFlagHero) {
+			if (added & (kProtFlagHero | kProtFlagWeapon)) {
 				g_runtimeHeroIndexed.fetch_add(1, std::memory_order_relaxed);
+			}
+			if (added & kProtFlagApparel) {
+				g_runtimeApparelIndexed.fetch_add(1, std::memory_order_relaxed);
 			}
 		}
 
@@ -1038,6 +1099,7 @@ namespace STQC
 				}
 				std::uint32_t insertedSignage = 0;
 				std::uint32_t insertedHero    = 0;
+				std::uint32_t insertedApparel = 0;
 				{
 					std::unique_lock lock{ g_protectedIdMutex };
 					g_protectedTexIds.reserve(g_protectedTexIds.size() + collected.size());
@@ -1048,13 +1110,17 @@ namespace STQC
 						if (added & kProtFlagSignage) {
 							++insertedSignage;
 						}
-						if (added & kProtFlagHero) {
+						if (added & (kProtFlagHero | kProtFlagWeapon)) {
 							++insertedHero;
+						}
+						if (added & kProtFlagApparel) {
+							++insertedApparel;
 						}
 					}
 				}
 				g_scanProtectedIndexed.store(insertedSignage, std::memory_order_release);
 				g_scanHeroIndexed.store(insertedHero, std::memory_order_release);
+				g_scanApparelIndexed.store(insertedApparel, std::memory_order_release);
 				const auto earlyTagged = FinishEarlyBindings();
 
 				// Retroactively tag any BA2 metadata entries committed while the scan was running
@@ -1075,13 +1141,14 @@ namespace STQC
 
 				const auto elapsed = NowMs() - t0;
 				REX::INFO(
-					"STQC PriorityTiers: scanned {} BA2 archives in {} ms (BA2 matches={}, loose DDS matches={}, newSignage={}, newHero={}, early handles={}, retroTagged={}).",
+					"STQC PriorityTiers: scanned {} BA2 archives in {} ms (BA2 matches={}, loose DDS matches={}, newSignage={}, newHero={}, newApparel3P={}, early handles={}, retroTagged={}).",
 					scannedArchives,
 					elapsed,
 					ba2Matches,
 					collected.size() - ba2Matches,
 					insertedSignage,
 					insertedHero,
+					insertedApparel,
 					earlyTagged,
 					retroTagged);
 			} catch (const std::exception& e) {
@@ -1110,8 +1177,7 @@ namespace STQC
 			const auto purge = g_purgeBoost.load(std::memory_order_relaxed);
 			const auto panic = g_panicBoost.load(std::memory_order_relaxed) + purge;
 			const bool isValid = (packed & kEntryValidBit) != 0u;
-			const bool isHero  = isValid && ((packed & kEntryHeroBit) != 0u) &&
-			                     g_protectHeroTextures.load(std::memory_order_relaxed);
+			const bool isHero  = IsActiveHeroEntry(packed);
 			// Under mild watchdog relief (panic > 0, no Emergency Purge), Hero textures absorb
 			// 1 fewer mip step so 1st-person weapons, NPC faces, and ship cockpits yield last.
 			const std::int32_t effectivePanic = (purge == 0 && isHero && panic > 0) ? (panic - 1) : panic;
@@ -1184,7 +1250,7 @@ namespace STQC
 			if (a_handle < kMaxTrackedHandles && g_panicBoost.load(std::memory_order_relaxed) == 0) {
 				const std::uint32_t packed = g_texCapTable[a_handle].load(std::memory_order_relaxed);
 				if ((packed & kEntryValidBit) != 0u) {
-					shieldedDonor = (((packed & kEntryHeroBit) != 0u) && g_protectHeroTextures.load(std::memory_order_relaxed)) ||
+					shieldedDonor = IsActiveHeroEntry(packed) ||
 					                (((packed & kEntryProtectedBit) != 0u) && g_protectSignageOnVeryLow.load(std::memory_order_relaxed));
 				}
 			}
@@ -2960,6 +3026,140 @@ namespace STQC
 			}
 		}
 
+		// v3.3 Camera-Aware 1st-Person vs 3rd-Person probe (SEH-guarded against future layout shifts)
+		int ProbePlayerCameraStateRawSEH(const RE::PlayerCamera* a_cam) noexcept
+		{
+			if (!a_cam) {
+				return -2;
+			}
+			__try {
+				const void* cur = a_cam->currentState;
+				if (!cur) {
+					return -2;
+				}
+				for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(RE::CameraState::kTotal); ++i) {
+					if (a_cam->cameraStates[i] == cur) {
+						return static_cast<int>(i);
+					}
+				}
+				return -1;
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				return -3;
+			}
+		}
+
+		void ApplyCameraReachScaleLocked(float a_effectiveScale) noexcept
+		{
+			if (!g_cameraBaseCurvesValid) {
+				return;
+			}
+			if (std::abs(a_effectiveScale - g_appliedCameraReachScale) <= 0.005f) {
+				return;
+			}
+			static constexpr std::string_view kScreenKeys[4] = {
+				"fTextureDegradeScreenSize0:LOD"sv,
+				"fTextureDegradeScreenSize1:LOD"sv,
+				"fTextureDegradeScreenSize2:LOD"sv,
+				"fTextureDegradeScreenSize3:LOD"sv
+			};
+			static constexpr std::string_view kDistKeys[4] = {
+				"fLODDegradeDistance0:LOD"sv,
+				"fLODDegradeDistance1:LOD"sv,
+				"fLODDegradeDistance2:LOD"sv,
+				"fLODDegradeDistance3:LOD"sv
+			};
+			const float scale = std::clamp(a_effectiveScale, 0.40f, 3.00f);
+			for (std::size_t i = 0; i < 4; ++i) {
+				const float effScreen = std::clamp(g_cameraBaseScreenSize[i] / scale, 0.004f, 0.50f);
+				const float effDist   = std::clamp(g_cameraBaseLodDist[i] * scale, 4.0f, 400.0f);
+				(void)WriteEngineSettingHook<float>(kScreenKeys[i], effScreen);
+				(void)WriteEngineSettingHook<float>(kDistKeys[i], effDist);
+			}
+			g_appliedCameraReachScale = scale;
+		}
+
+		void PollCameraState(std::uint64_t a_pct, std::uint8_t a_engState, std::int32_t a_panicBoost, bool a_purgeActive) noexcept
+		{
+			if (!g_cameraAwareEnabled.load(std::memory_order_relaxed) ||
+			    g_cameraProbeDisabled.load(std::memory_order_relaxed)) {
+				return;
+			}
+			if (g_isMainMenuOpen.load(std::memory_order_acquire) ||
+			    g_isLoadingMenuOpen.load(std::memory_order_acquire) ||
+			    g_maxSeenHandle.load(std::memory_order_relaxed) < 64u) {
+				return;
+			}
+
+			RE::PlayerCamera* cam = nullptr;
+			try {
+				if constexpr (RE::ID::PlayerCamera::Singleton.id() != 0) {
+					cam = RE::PlayerCamera::GetSingleton();
+				}
+			} catch (...) {
+				g_cameraProbeDisabled.store(true, std::memory_order_release);
+				REX::WARN("STQC: PlayerCamera singleton unavailable in Address Library — disabling camera-aware mode safely.");
+				return;
+			}
+
+			const int stateIdx = ProbePlayerCameraStateRawSEH(cam);
+			if (stateIdx == -3) {
+				g_cameraProbeDisabled.store(true, std::memory_order_release);
+				REX::WARN("STQC: PlayerCamera read fault — disabling camera-aware mode safely.");
+				return;
+			}
+
+			std::scoped_lock lock{ g_cameraReachMutex };
+			if (stateIdx == -1) {
+				++g_cameraUnknownPolls;
+				if (g_cameraUnknownPolls >= 20u) {
+					g_cameraProbeDisabled.store(true, std::memory_order_release);
+					REX::WARN("STQC: PlayerCamera state layout unrecognized — disabling camera-aware mode safely.");
+				}
+				return;
+			}
+			if (stateIdx >= 0) {
+				g_cameraUnknownPolls = 0;
+			}
+
+			const bool prevThird = g_cameraInThirdPerson.load(std::memory_order_relaxed);
+			bool       nextThird = prevThird;
+			if (stateIdx == static_cast<int>(RE::CameraState::kFirstPerson) ||
+			    stateIdx == static_cast<int>(RE::CameraState::kIronSights)) {
+				nextThird = false;
+			} else if (stateIdx == static_cast<int>(RE::CameraState::kThirdPerson) ||
+			           stateIdx == static_cast<int>(RE::CameraState::kAutoVanity) ||
+			           stateIdx == static_cast<int>(RE::CameraState::kVehicle) ||
+			           stateIdx == static_cast<int>(RE::CameraState::kFlight) ||
+			           stateIdx == static_cast<int>(RE::CameraState::kPhotoMode)) {
+				nextThird = true;
+			}
+
+			if (nextThird != prevThird) {
+				g_cameraInThirdPerson.store(nextThird, std::memory_order_release);
+			}
+
+			const bool vramTight = a_purgeActive || a_panicBoost > 0 || a_engState == 3 || a_pct >= 88ULL;
+			const bool vramRelax = !a_purgeActive && a_panicBoost == 0 && a_engState != 3 && a_pct <= 82ULL;
+			if (vramTight) {
+				g_cameraVramClamped = true;
+			} else if (vramRelax) {
+				g_cameraVramClamped = false;
+			}
+
+			const float desiredScale   = nextThird ? g_thirdPersonReachScale : g_firstPersonReachScale;
+			const float effectiveScale = g_cameraVramClamped ? std::min(desiredScale, 1.0f) : desiredScale;
+			ApplyCameraReachScaleLocked(effectiveScale);
+
+			if (nextThird != prevThird && g_cameraDebugLog.load(std::memory_order_relaxed)) {
+				REX::DEBUG(
+					"STQC: [Camera] Switched to {} (reach={:.2f}x{}, hero={}).",
+					nextThird ? "3rd-Person" : "1st-Person",
+					effectiveScale,
+					(g_cameraVramClamped && desiredScale > 1.0f) ? " [VRAM-clamped]" : "",
+					nextThird ? "Faces+Cockpits+Spacesuits/Apparel" : "Faces+Cockpits+Weapons");
+			}
+		}
+
 		void UpdateWarmOffscreenCache(
 			std::uint64_t a_now,
 			std::uint64_t a_usageMB,
@@ -3137,6 +3337,7 @@ namespace STQC
 				}
 				RefreshDecayGateLocked();
 				UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, 0, purgeActive);
+				PollCameraState(pct, engState, 0, purgeActive);
 				return;
 			}
 
@@ -3282,6 +3483,7 @@ namespace STQC
 			}
 			RefreshDecayGateLocked();
 			UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, currentBoost, purgeActive);
+			PollCameraState(pct, engState, currentBoost, purgeActive);
 		}
 
 		[[nodiscard]] bool IsGameWindowForeground() noexcept
@@ -5749,6 +5951,34 @@ namespace STQC
 		}
 	}
 
+	void EngineHooks::SetCameraReachConfig(
+		bool                        a_enabled,
+		float                       a_firstPersonScale,
+		float                       a_thirdPersonScale,
+		const std::array<float, 4>& a_baseScreenSize,
+		const std::array<float, 4>& a_baseLodDist,
+		bool                        a_debugLog) noexcept
+	{
+		std::scoped_lock lock{ g_cameraReachMutex };
+		g_cameraAwareEnabled.store(a_enabled, std::memory_order_release);
+		g_cameraDebugLog.store(a_debugLog, std::memory_order_relaxed);
+		g_firstPersonReachScale   = std::clamp(a_firstPersonScale, 0.50f, 2.00f);
+		g_thirdPersonReachScale   = std::clamp(a_thirdPersonScale, 0.50f, 2.00f);
+		g_cameraBaseScreenSize    = a_baseScreenSize;
+		g_cameraBaseLodDist       = a_baseLodDist;
+		g_cameraBaseCurvesValid   = true;
+		g_appliedCameraReachScale = 1.00f;  // Apply() just wrote the 1.0x base curve
+		if (!a_enabled) {
+			g_cameraInThirdPerson.store(false, std::memory_order_release);
+			g_cameraVramClamped = false;
+			return;
+		}
+		const bool  thirdPerson    = g_cameraInThirdPerson.load(std::memory_order_relaxed);
+		const float desiredScale   = thirdPerson ? g_thirdPersonReachScale : g_firstPersonReachScale;
+		const float effectiveScale = g_cameraVramClamped ? std::min(desiredScale, 1.0f) : desiredScale;
+		ApplyCameraReachScaleLocked(effectiveScale);
+	}
+
 	bool EngineHooks::SetKeepUpscalerInMenusMode(std::int32_t a_mode) noexcept
 	{
 		std::scoped_lock lock{ g_vramMutex };
@@ -5818,6 +6048,7 @@ namespace STQC
 		std::uint32_t       ddsCount       = 0;
 		std::uint32_t       protectedCount = 0;
 		std::uint32_t       heroCount      = 0;
+		std::uint32_t       apparelCount   = 0;
 
 		for (std::uint32_t i = 0; i < limit; ++i) {
 			const std::uint32_t packed = g_texCapTable[i].load(std::memory_order_relaxed);
@@ -5832,8 +6063,11 @@ namespace STQC
 				++ddsCount;
 			}
 			const std::uint32_t cd = (packed >> 29) & 7u;
-			if ((packed & kEntryHeroBit) != 0) {
+			if ((packed & (kEntryHeroBit | kEntryWeaponHeroBit)) != 0) {
 				++heroCount;
+			}
+			if ((packed & kEntryThirdPersonHeroBit) != 0) {
+				++apparelCount;
 			}
 			if ((packed & kEntryProtectedBit) != 0) {
 				++protectedCount;
@@ -5845,11 +6079,22 @@ namespace STQC
 			}
 		}
 
-		const std::uint32_t total       = ba2Count + ddsCount;
-		const std::uint32_t indexed     = g_scanProtectedIndexed.load(std::memory_order_relaxed) +
-		                                  g_runtimeProtectedIndexed.load(std::memory_order_relaxed);
-		const std::uint32_t heroIndexed = g_scanHeroIndexed.load(std::memory_order_relaxed) +
-		                                  g_runtimeHeroIndexed.load(std::memory_order_relaxed);
+		const std::uint32_t total          = ba2Count + ddsCount;
+		const std::uint32_t indexed        = g_scanProtectedIndexed.load(std::memory_order_relaxed) +
+		                                     g_runtimeProtectedIndexed.load(std::memory_order_relaxed);
+		const std::uint32_t heroIndexed    = g_scanHeroIndexed.load(std::memory_order_relaxed) +
+		                                     g_runtimeHeroIndexed.load(std::memory_order_relaxed);
+		const std::uint32_t apparelIndexed = g_scanApparelIndexed.load(std::memory_order_relaxed) +
+		                                     g_runtimeApparelIndexed.load(std::memory_order_relaxed);
+		const char*         camLabel       =
+			!g_cameraAwareEnabled.load(std::memory_order_relaxed) ? "Off" :
+			g_cameraProbeDisabled.load(std::memory_order_relaxed) ? "Unavail" :
+			g_cameraInThirdPerson.load(std::memory_order_relaxed) ? "3P" : "1P";
+		float camScale = 1.0f;
+		{
+			std::scoped_lock lock{ g_cameraReachMutex };
+			camScale = g_appliedCameraReachScale;
+		}
 		const std::int32_t  tier       = g_capTier.load(std::memory_order_relaxed);
 		const bool          signage1K  = g_protectSignageOnVeryLow.load(std::memory_order_relaxed);
 		const char*         tierName   =
@@ -5871,7 +6116,7 @@ namespace STQC
 		const char* gmPrioLabel = g_lastAppliedGmDemote.load(std::memory_order_relaxed) ? "LOW" : "NORM";
 
 		REX::INFO(
-			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) hero={}/{} (hits={}) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | RAM ws={}MB priv={}MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebal=(blk={},clamp={}) | slSyncFree={} | dxgiSync=(b={},u={}) staleFix={} gmPrio={}({})",
+			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) hero={}/{} apparel3P={}/{} (hits={}) | cam={}({:.2f}x) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | RAM ws={}MB priv={}MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebal=(blk={},clamp={}) | slSyncFree={} | dxgiSync=(b={},u={}) staleFix={} gmPrio={}({})",
 			Version::DISPLAY,
 			a_reason,
 			total,
@@ -5886,7 +6131,11 @@ namespace STQC
 			g_signagePromotedHits.load(std::memory_order_relaxed),
 			heroCount,
 			heroIndexed,
+			apparelCount,
+			apparelIndexed,
 			g_heroPromotedHits.load(std::memory_order_relaxed),
+			camLabel,
+			camScale,
 			worldDeg[0],
 			worldDeg[1],
 			worldDeg[2],

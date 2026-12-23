@@ -21,6 +21,9 @@ VirtualMachineAdapter:
       Name: STQC_Opt_LargeTextureOverride
       Object: 000805:STQC.esm
     - MutagenObjectType: ScriptObjectProperty
+      Name: STQC_Opt_DistanceReach
+      Object: 000806:STQC.esm
+    - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Msg_DllMissing
       Object: 000810:STQC.esm
   Script:

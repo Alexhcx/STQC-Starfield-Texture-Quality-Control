@@ -13,6 +13,7 @@ Group GameplayOptions
     GameplayOption Property STQC_Opt_VramPolicy Auto Const
     GameplayOption Property STQC_Opt_MipBias Auto Const
     GameplayOption Property STQC_Opt_LargeTextureOverride Auto Const
+    GameplayOption Property STQC_Opt_DistanceReach Auto Const
 EndGroup
 
 Group Messages
@@ -68,6 +69,7 @@ Event OnGameplayOptionChanged(GameplayOption[] aChangedOptions)
     int iVram = -1
     int iMip = -1
     int iOverride = -1
+    int iReach = -1
     if STQC_Opt_TextureQuality && aChangedOptions.Find(STQC_Opt_TextureQuality) >= 0
         iQuality = ReadIntOpt(STQC_Opt_TextureQuality, 2)
     endif
@@ -88,9 +90,16 @@ Event OnGameplayOptionChanged(GameplayOption[] aChangedOptions)
     if overrideOpt && aChangedOptions.Find(overrideOpt) >= 0
         iOverride = ReadIntOpt(overrideOpt, 1)
     endif
-    if iQuality >= 0 || iSpeed >= 0 || iVram >= 0 || iMip >= 0 || iOverride >= 0
+    GameplayOption reachOpt = STQC_Opt_DistanceReach
+    if !reachOpt
+        reachOpt = Game.GetFormFromFile(0x000806, "STQC.esm") as GameplayOption
+    endif
+    if reachOpt && aChangedOptions.Find(reachOpt) >= 0
+        iReach = ReadIntOpt(reachOpt, 0)
+    endif
+    if iQuality >= 0 || iSpeed >= 0 || iVram >= 0 || iMip >= 0 || iOverride >= 0 || iReach >= 0
         if CheckNative(false)
-            STQC_Native.SyncGameplayOptionsEx(iQuality, iSpeed, iVram, iMip, iOverride)
+            STQC_Native.SyncGameplayOptionsV3(iQuality, iSpeed, iVram, iMip, iOverride, iReach)
             if iOverride >= 0
                 CancelTimer(805)
                 RefreshSpaceState()

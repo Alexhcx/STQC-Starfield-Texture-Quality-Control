@@ -1,5 +1,21 @@
 # STQC — Changelog
 
+## v3.3.0
+
+### Camera-Aware 1st-Person vs 3rd-Person Texture Control & Distance Reach
+
+- **Texture Distance Reach (`STQC: Texture Distance Reach` / `iDistanceReach = 0`):** Added a 6th localized Gameplay Option (`000806:STQC.esm`, EN + PT-BR + RU + all 10 Starfield locales) and `iDistanceReach` in `[TextureQuality]` of `STQC.ini`:
+  - `0 = Auto (Preset Default)`: uses the active preset/VRAM policy curve (`1.0x` standard, `2.0x` on Ultra / High VRAM 16 GB+).
+  - `1 = Near (0.65x — Save VRAM)`: degrades mid/far background textures ~35% earlier (`8.1 / 16.2 / 32.5 / 65 m`) while keeping close-up surfaces crisp.
+  - `2 = Balanced (1.0x — Vanilla)`: exact vanilla distance & screen-size curve (`12.5 / 25 / 50 / 100 m`).
+  - `3 = Far (1.5x — Extended)`: keeps high-detail textures 50% further away (`18.8 / 37.5 / 75 / 150 m`).
+  - `4 = Ultra Far (2.0x — Max Reach)`: doubles full/mid-res reach (`25 / 50 / 100 / 200 m`).
+- **Camera-Aware 1st-Person vs 3rd-Person Mode (`bCameraAwareTextures = 1`, `fFirstPersonReachScale = 1.00`, `fThirdPersonReachScale = 1.25`):**
+  - Safely polls `RE::PlayerCamera` (`kFirstPerson`/`kIronSights` vs `kThirdPerson`/`kAutoVanity`/`kVehicle`/`kFlight`/`kPhotoMode`) with SEH & layout validation fallback.
+  - **Dynamic Hero Protection Split (zero extra memory via free `g_texCapTable` bits):** Keeps NPC/player faces, eyes, heads, and ship cockpits protected in both views; protects **weapons** (`textures/weapons/`) in **1st-person**, and swaps dynamic Hero priority to **spacesuits, helmets, packs, and apparel** (`textures/clothes/`, `spacesuit`, `helmet`, `boostpack`, `backpack`) in **3rd-person** so your character stays razor-sharp in 3rd-person without wasting VRAM on unseen armor in 1st-person.
+  - **3rd-Person Distance Compensation:** Automatically applies `fThirdPersonReachScale` (`1.25x` default) when pulling into 3rd-person to compensate for the 2–4 m pulled-back camera, and automatically clamps any `> 1.0x` bonus back to `<= 1.0x` under `>= 88%` VRAM pressure or Watchdog panic so 8 GB GPUs never overflow.
+- Upgraded `STQC.pending` (`STQC3`, backward-compatible with `STQC1`/`STQC2`) and added `SyncGameplayOptionsV3` on `STQC_Native` while preserving older 4/5-arg bindings.
+
 ## v3.2.1 (Hotfix)
 
 - **Fixed crash on save load with heavily modded loose `.dds` load orders:** Reverted `bDynamicResidency:Textures` back to Starfield's safe vanilla default (`false`) and made it strictly opt-in via `bLooseDdsDynamicResidency = 0` in `STQC.ini`. Reverse-engineering `0x142A09010` and `0x142A09400` in `Starfield.exe` confirmed that Bethesda's disabled loose-DDS dynamic residency path contains unguarded divide-by-zero and premature buffer-zeroing bugs when encountering non-standard or modded `.dds` textures.

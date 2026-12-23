@@ -66,10 +66,24 @@ namespace STQC
 		bool protectSignageOnVeryLow{ true };
 
 		// v3.2 P2 Hero Priority Protection Tiers:
-		// Protects 1st-person weapons, NPC/player faces & eyes, and ship cockpits against
-		// aggressive mip caps (promotes to 1K on Very Low, 2K on Low while VRAM is healthy),
-		// shields them from Swap-Mode donor eviction, and resists the first +1 watchdog relief step.
+		// Protects focal assets against aggressive mip caps (promotes to 1K on Very Low,
+		// 2K on Low while VRAM is healthy), shields them from Swap-Mode donor eviction,
+		// and resists the first +1 watchdog relief step.
+		// With cameraAwareTextures=true:
+		//   - Both 1st & 3rd person: NPC/player faces, eyes, heads, ship cockpits.
+		//   - 1st person: weapons.
+		//   - 3rd person: spacesuits, helmets, packs, clothes/apparel.
 		bool protectHeroTextures{ true };
+
+		// v3.3 Camera-Aware 1st-Person vs 3rd-Person Texture Control:
+		// Automatically detects RE::PlayerCamera state (1st vs 3rd person) to swap Hero
+		// protection between weapons (1st person) and player spacesuits/apparel (3rd person),
+		// and applies independent distance-reach multipliers (default 1.00x 1P, 1.25x 3P to
+		// compensate for the 2-4 m pulled-back 3rd-person camera; auto-clamped <=1.0x under
+		// >=88% VRAM pressure).
+		bool  cameraAwareTextures{ true };
+		float firstPersonReachScale{ 1.00f };
+		float thirdPersonReachScale{ 1.25f };
 
 		// v3.2 P2 Texture Clarity & Filtering:
 		//  - upscalerAwareMipBias: prevents temporal shimmer when DLSS/FSR/XeSS render scale is low
@@ -115,6 +129,9 @@ namespace STQC
 
 		// 0=apply preset, 1=exempt native 4K+ in space [default], 2=exempt native 4K+ everywhere.
 		std::int32_t largeTextureOverride{ 1 };
+
+		// v3.3 Distance / Reach Multiplier (0=Auto/Preset, 1=Near 0.65x, 2=Balanced 1.0x, 3=Far 1.5x, 4=UltraFar 2.0x)
+		std::int32_t distanceReach{ 0 };
 	};
 
 	class Config
@@ -132,7 +149,8 @@ namespace STQC
 			std::int32_t a_streamingSpeed,
 			std::int32_t a_vramPolicy,
 			std::int32_t a_mipBias,
-			std::int32_t a_largeTextureOverride = -1);
+			std::int32_t a_largeTextureOverride = -1,
+			std::int32_t a_distanceReach = -1);
 
 	private:
 		Config() = default;
