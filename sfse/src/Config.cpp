@@ -287,6 +287,10 @@ namespace STQC
 						loaded.vramWatchdogHoldMs = ParseInt(val, loaded.vramWatchdogHoldMs, 1000, 15000);
 					} else if (key == "benablesmartpixelcap") {
 						loaded.enableSmartPixelCap = ParseBool(val, loaded.enableSmartPixelCap);
+					} else if (key == "bsmartcappbrauxmaps") {
+						loaded.smartCapPbrAuxMaps = ParseBool(val, loaded.smartCapPbrAuxMaps);
+					} else if (key == "imeshvramguard") {
+						loaded.meshVramGuard = ParseInt(val, loaded.meshVramGuard, 0, 2);
 					} else if (key == "bprotectsignageonverylow") {
 						loaded.protectSignageOnVeryLow = ParseBool(val, loaded.protectSignageOnVeryLow);
 					} else if (key == "bprotectherotextures") {
@@ -297,6 +301,8 @@ namespace STQC
 						loaded.firstPersonReachScale = ParseFloat(val, loaded.firstPersonReachScale, 0.35f, 2.00f);
 					} else if (key == "fthirdpersonreachscale") {
 						loaded.thirdPersonReachScale = ParseFloat(val, loaded.thirdPersonReachScale, 0.35f, 2.00f);
+					} else if (key == "bsmoothdistancetransitions") {
+						loaded.smoothDistanceTransitions = ParseBool(val, loaded.smoothDistanceTransitions);
 					} else if (key == "bupscalerawaremipbias") {
 						loaded.upscalerAwareMipBias = ParseBool(val, loaded.upscalerAwareMipBias);
 					} else if (key == "iforceanisotropic") {
@@ -345,11 +351,14 @@ namespace STQC
 		}
 
 		REX::INFO(
-			"STQC: Loaded config from '{}' (enabled={}, autoSave={}, smartCap={}, protectSignage={}, protectHero={}, camAware={}(1P={:.2f}x,3P={:.2f}x), smartMipBias={}, forceAF={}x(layered={}), ddsCache={}, ddsDynRes={}, keepUpscaler={}, menuLagFix={}({}ms), vramWatchdog={}({}ms), purgeVK=0x{:X}, autoPurge={}, purgeDlssStrat={}, freezeSampler={}, quality={}, speed={}, vramPolicy={}, mipBias={}, largeTextureOverride={}, distanceReach={})",
+			"STQC: Loaded config from '{}' (enabled={}, autoSave={}, smartCap={}, pbrAux={}, meshGuard={}, smoothDist={}, protectSignage={}, protectHero={}, camAware={}(1P={:.2f}x,3P={:.2f}x), smartMipBias={}, forceAF={}x(layered={}), ddsCache={}, ddsDynRes={}, keepUpscaler={}, menuLagFix={}({}ms), vramWatchdog={}({}ms), purgeVK=0x{:X}, autoPurge={}, purgeDlssStrat={}, freezeSampler={}, quality={}, speed={}, vramPolicy={}, mipBias={}, largeTextureOverride={}, distanceReach={})",
 			PathToUtf8(iniPath),
 			loaded.enabled,
 			loaded.autoSaveFromMenu,
 			loaded.enableSmartPixelCap,
+			loaded.smartCapPbrAuxMaps,
+			loaded.meshVramGuard,
+			loaded.smoothDistanceTransitions,
 			loaded.protectSignageOnVeryLow,
 			loaded.protectHeroTextures,
 			loaded.cameraAwareTextures,
@@ -406,6 +415,10 @@ namespace STQC
 		    << "bDebugLog = " << (snap.debugLog ? 1 : 0) << "\n"
 		    << "; Smart Per-Texture Pixel Cap: caps only oversized textures (keeps <=1K/512px native Mip 0)\n"
 		    << "bEnableSmartPixelCap = " << (snap.enableSmartPixelCap ? 1 : 0) << "\n"
+		    << "; Asymmetric SmartCap for low-frequency PBR auxiliary maps (_rough/_metal/_ao/_gloss/_spec -> +1 mip)\n"
+		    << "bSmartCapPbrAuxMaps = " << (snap.smartCapPbrAuxMaps ? 1 : 0) << "\n"
+		    << "; Safe Close-Up-Protected Mesh VRAM Guard (0=Off, 1=Auto for <=8GB VRAM [Default], 2=Always On)\n"
+		    << "iMeshVramGuard = " << snap.meshVramGuard << "\n"
 		    << "; Protect Signage/Kiosks/Billboards/Posters/Screens on Very Low (keeps 1K quality)\n"
 		    << "bProtectSignageOnVeryLow = " << (snap.protectSignageOnVeryLow ? 1 : 0) << "\n"
 		    << "; Protect Hero textures (faces/eyes, cockpits; weapons in 1st-person, spacesuits/apparel in 3rd-person)\n"
@@ -415,6 +428,8 @@ namespace STQC
 		    << "bCameraAwareTextures = " << (snap.cameraAwareTextures ? 1 : 0) << "\n"
 		    << "fFirstPersonReachScale = " << FormatFloat2(snap.firstPersonReachScale) << "\n"
 		    << "fThirdPersonReachScale = " << FormatFloat2(snap.thirdPersonReachScale) << "\n"
+		    << "; Smooth Distance Reach Transitions: progressive staging rings on Near presets (<1.0x) + on-screen downgrade hysteresis\n"
+		    << "bSmoothDistanceTransitions = " << (snap.smoothDistanceTransitions ? 1 : 0) << "\n"
 		    << "; Clamp negative MipBias automatically on low upscaler render scales to prevent DLSS/FSR/XeSS shimmer\n"
 		    << "bUpscalerAwareMipBias = " << (snap.upscalerAwareMipBias ? 1 : 0) << "\n"
 		    << "; Force Anisotropic Filtering (0=Game Default, 1..16=Enforce fMaxAnisotropy + live sampler rebuild)\n"

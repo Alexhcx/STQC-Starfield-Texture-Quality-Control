@@ -78,6 +78,16 @@ namespace STQC
 		}
 	};
 
+	struct NvSTFixRuntimeInfo
+	{
+		bool          detected{ false };
+		bool          interopAvailable{ false };
+		bool          physicalClampActive{ false };
+		bool          residencyPrioActive{ false };
+		bool          demoteTexturesActive{ false };
+		std::uint32_t physicalReserveMiB{ 0 };
+	};
+
 	class EngineHooks
 	{
 	public:
@@ -103,6 +113,14 @@ namespace STQC
 
 		// Returns the most recently cached passive DLSS runtime snapshot.
 		[[nodiscard]] static DlssRuntimeInfo GetCachedDlssRuntimeInfo() noexcept;
+
+		// Queries nvSTFix.dll (v0.4.6+) native C-ABI interop state (NVML physical budget clamp
+		// and D3D12 texture heap residency priority) so STQC avoids double-subtracting VRAM
+		// margins or fighting WDDM residency priorities when both mods are installed together.
+		static NvSTFixRuntimeInfo RefreshNvSTFixInterop(bool a_logDetails = false) noexcept;
+
+		// Returns the most recently cached nvSTFix interop snapshot.
+		[[nodiscard]] static NvSTFixRuntimeInfo GetCachedNvSTFixInterop() noexcept;
 
 		// Registers the RE::UI MenuOpenCloseEvent sink used by Menu Decay Fix / fallback Menu Lag Fix.
 		// Safe to call multiple times (registers once when RE::UI singleton becomes available).
@@ -130,7 +148,8 @@ namespace STQC
 			bool         a_protectSignageOnVeryLow,
 			bool         a_allowWarmOffscreenCache = false,
 			std::int32_t a_largeTextureMode = 0,
-			bool         a_protectHeroTextures = true) noexcept;
+			bool         a_protectHeroTextures = true,
+			bool         a_smartCapPbrAux = false) noexcept;
 
 		// Configures the integrated Menu Decay Fix (or legacy PauseMenu fallback if surgical hook didn't match).
 		static void SetMenuLagFixConfig(bool a_enabled, std::uint32_t a_cooldownMs, bool a_debugLog) noexcept;
@@ -138,14 +157,21 @@ namespace STQC
 		// Configures the automatic DXGI VRAM Watchdog (Anti-1-FPS WDDM paging relief).
 		static void SetVramWatchdogConfig(bool a_enabled, std::uint32_t a_holdMs, bool a_debugLog) noexcept;
 
-		// v3.3 Camera-Aware 1st-Person vs 3rd-Person texture & distance reach control.
+		// v3.3.4 Safe Close-Up-Protected Mesh VRAM Guard (dynamically tightens distant mesh LOD streaming
+		// thresholds under VRAM pressure while keeping close-up meshes protected at LOD 0).
+		static void SetMeshVramGuardConfig(bool a_active, bool a_debugLog) noexcept;
+
+		// v3.3 Camera-Aware 1st-Person vs 3rd-Person texture & distance reach control
+		// (+ v3.3.6 Smooth Distance Reach Transitions).
 		static void SetCameraReachConfig(
 			bool                        a_enabled,
 			float                       a_firstPersonScale,
 			float                       a_thirdPersonScale,
 			const std::array<float, 4>& a_baseScreenSize,
 			const std::array<float, 4>& a_baseLodDist,
-			bool                        a_debugLog) noexcept;
+			bool                        a_debugLog,
+			float                       a_baseReachScale = 1.0f,
+			bool                        a_smoothTransitions = true) noexcept;
 
 		// Returns the number of streaming settings written or queued for restoration after purge.
 		static std::uint32_t ApplyStreamingBudget(const EngineTextureProfile& a_profile) noexcept;
@@ -153,6 +179,7 @@ namespace STQC
 		static bool SetKeepUpscalerInMenusMode(std::int32_t a_mode) noexcept;
 		static bool RebuildAnisotropicSamplers(float a_maxAniso) noexcept;
 		[[nodiscard]] static std::uint64_t GetTotalSystemRamMB() noexcept;
+		[[nodiscard]] static std::uint64_t GetDedicatedVramMB() noexcept;
 
 		// Configures Emergency GPU/VRAM/RenderGraph/Upscaler Purge (manual VK hotkey, auto-lockup, DLSS strategy).
 		static void SetPurgeConfig(std::int32_t a_vkCode, bool a_autoOnLockup, std::int32_t a_dlssStrategy = 1) noexcept;

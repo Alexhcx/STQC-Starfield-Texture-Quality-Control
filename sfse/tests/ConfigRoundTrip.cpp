@@ -22,6 +22,7 @@ int main()
 		std::ofstream file(ini, std::ios::binary);
 		file << "\xEF\xBB\xBF[General]\n"
 		        "bDebugLog=0\niMenuLagCooldownMs=010\niPurgeHotkeyVK=0x7B\n"
+		        "bSmartCapPbrAuxMaps=0\niMeshVramGuard=2\nbSmoothDistanceTransitions=0\n"
 		        "bProtectHeroTextures=0\nbCameraAwareTextures=1\nfFirstPersonReachScale=0.85\nfThirdPersonReachScale=1.35\niForceAnisotropic=8\niLooseDdsStagingCache=1\nbLooseDdsDynamicResidency=1\n"
 		        "[TextureQuality]\niTextureQuality=4junk\niMipBias=09\niDistanceReach=5\n";
 		if (!file) {
@@ -33,7 +34,7 @@ int main()
 	config.Load();
 	const auto first = config.GetSnapshot();
 	bool ok = !first.debugLog && first.menuLagCooldownMs == 10 && first.purgeHotkeyVK == 123 &&
-	          !first.protectHeroTextures && first.cameraAwareTextures &&
+	          first.autoPurgeOnLockup && !first.smartCapPbrAuxMaps && first.meshVramGuard == 2 && !first.smoothDistanceTransitions && !first.protectHeroTextures && first.cameraAwareTextures &&
 	          first.firstPersonReachScale > 0.84f && first.firstPersonReachScale < 0.86f &&
 	          first.thirdPersonReachScale > 1.34f && first.thirdPersonReachScale < 1.36f &&
 	          first.upscalerAwareMipBias && first.forceAnisotropic == 8 &&
@@ -59,6 +60,7 @@ int main()
 	config.Load();
 	const auto last = config.GetSnapshot();
 	ok = ok && saved && fs::equivalent(ini, link) && !last.debugLog &&
+	     !last.smartCapPbrAuxMaps && last.meshVramGuard == 2 && !last.smoothDistanceTransitions &&
 	     !last.protectHeroTextures && last.cameraAwareTextures &&
 	     last.firstPersonReachScale > 0.84f && last.firstPersonReachScale < 0.86f &&
 	     last.thirdPersonReachScale > 1.34f && last.thirdPersonReachScale < 1.36f &&

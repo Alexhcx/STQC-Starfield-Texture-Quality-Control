@@ -59,6 +59,21 @@ namespace STQC
 		// smaller textures at native Mip 0.
 		bool enableSmartPixelCap{ true };
 
+		// v3.3.3 Asymmetric SmartCap for low-frequency PBR auxiliary maps (_rough, _metal, _ao,
+		// _gloss, _spec, _cavity, _translucency, _subsurface/_sss, _coat): drops non-Hero/non-Signage
+		// auxiliary lighting masks by +1 extra mip (512px on Low 1K, 1K on Medium 2K, 2K on High/Ultra)
+		// to save texture VRAM with virtually zero perceptual sharpness loss.
+		bool smartCapPbrAuxMaps{ true };
+
+		// v3.3.4 Safe Close-Up-Protected Mesh VRAM Guard:
+		// Dynamically tightens Starfield's distant/mid-far mesh streaming thresholds (M[1..3] at
+		// 0x145E76548..0x145E76554) under VRAM pressure while keeping bNoMeshesUpgradeLimits=true
+		// and protecting close-up meshes (M[0]) so stairs, doors, walls, and NPCs never collapse.
+		//   0 = Off (vanilla mesh LOD streaming thresholds)
+		//   1 = Auto [Default]: active on <=8 GB GPUs or Conservative/Safe/Low-Med presets
+		//   2 = Always On
+		std::int32_t meshVramGuard{ 1 };
+
 		// v2.0-exp3 Signage/Kiosk/Billboard protection on Very Low (512px):
 		// Keeps readable signage, kiosks, billboards, posters, screens, terminals, decals,
 		// magazines, murals, and UI at 1K preset quality when using Very Low (512px).
@@ -84,6 +99,13 @@ namespace STQC
 		bool  cameraAwareTextures{ true };
 		float firstPersonReachScale{ 1.00f };
 		float thirdPersonReachScale{ 1.25f };
+
+		// v3.3.6 Smooth Distance Reach Transitions:
+		// Uses a non-linear progressive ring curve on Near presets (< 1.0x) so Ring 0 (Mip 0,
+		// ~75% of texture VRAM) stays tight while Rings 1-3 stage cleanly 1 mip at a time,
+		// combined with 1.2s on-screen downgrade hysteresis & 1-mip step-down while VRAM is
+		// healthy (bypassed immediately for off-screen textures or high VRAM / Watchdog panic).
+		bool smoothDistanceTransitions{ true };
 
 		// v3.2 P2 Texture Clarity & Filtering:
 		//  - upscalerAwareMipBias: prevents temporal shimmer when DLSS/FSR/XeSS render scale is low

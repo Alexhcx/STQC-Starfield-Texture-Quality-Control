@@ -67,6 +67,7 @@ namespace STQC
 		constexpr std::uintptr_t kRvaEndOfFrameTrimCall      = 0x02911700;  // 5 bytes  (E8 BB F9 FF FF -> 0x1429110C0 EndOfFrame GlobalBlockTrim)
 		constexpr std::uintptr_t kRvaQueryGpuMemCtx          = 0x0291D7EE;  // 9 bytes  (mov rcx,[rcx+30h]; call 0x1429D3B40 in GPUBudgetManager::Update)
 		constexpr std::uintptr_t kRvaQueryGpuMemCall         = 0x0291D7F2;  // 5 bytes  (E8 49 63 0B 00 -> 0x1429D3B40 QueryGpuMemoryStats)
+		constexpr std::uintptr_t kRvaMeshThresholdsStore     = 0x0291E2C0;  // 41 bytes (vmovss [0x145E76548..0x145E76554] M[0..3] store sequence)
 		constexpr std::uintptr_t kRvaSmoothedBudgetLoad      = 0x029D3D2E;  // 7 bytes  (mov rcx, [0x1461FAD08] inside 0x1429D3B40)
 		constexpr std::uintptr_t kRvaSmoothedBudgetStore     = 0x029D3D7B;  // 7 bytes  (mov [0x1461FAD08], rcx inside 0x1429D3B40)
 		constexpr std::uintptr_t kRvaRebuildAnisoSamplers    = 0x029D6C80;  // 24 bytes (RebuildGlobalAnisotropicSamplers(float maxAniso))
@@ -99,15 +100,18 @@ namespace STQC
 		constexpr std::uintptr_t kRvaSwapRebalTarget    = 0x02A49338;  // 10 bytes (Spot 2: xor bl,bl; test cl,cl; jz 0x142A49571)
 		constexpr std::uintptr_t kRvaSwapRebalanceSite  = 0x02A4959F;  // 34 bytes (0x142A49590 SwapMode/decreaseBudget check + call)
 		constexpr std::uintptr_t kRvaSwapRebalanceCall  = 0x02A495BC;  // 5 bytes  (E8 1F FA FF FF -> 0x142A48FE0)
+		constexpr std::uintptr_t kRvaDegradeMeshesTable = 0x02A4966C;  // 15 bytes (mov rbx, [0x1461FACF0] inside DegradeMeshes)
 		constexpr std::uintptr_t kRvaTickThunk          = 0x02A4C250;  // 9 bytes  (add rcx, 10h; jmp 0x142A4BAE0)
 		constexpr std::uintptr_t kRvaTickThunkJmp       = 0x02A4C254;  // 5 bytes  (E9 87 F8 FF FF)
 		constexpr std::uintptr_t kRvaBA2CommitCall      = 0x024C2318;  // 5 bytes  (E8 43 8C 43 00 -> 0x1428FAF60)
 		constexpr std::uintptr_t kRvaBSResIdGen         = 0x027D7580;  // 13 bytes (BSResource::ID::GenerateFromPath prologue)
 		constexpr std::uintptr_t kRvaBindTexCall1       = 0x028F9353;  // 5 bytes  (E8 58 F4 10 00 -> 0x142A087B0)
 		constexpr std::uintptr_t kRvaBindTexCall2       = 0x028F9608;  // 5 bytes  (E8 A3 F1 10 00 -> 0x142A087B0)
+		constexpr std::uintptr_t kRvaMeshThresholds     = 0x05E76548;  // 4 floats M[0..3] read ONLY by UpgradeMeshes & DegradeMeshes
 		constexpr std::uintptr_t kRvaPendingEvictBytes  = 0x05FC2D20;  // Global pending GPU texture eviction bytes (checked unsigned in budgetState==3)
 		constexpr std::uintptr_t kRvaTexBlockTable      = 0x061FAC28;  // Global BSStreamedTexture block table ptr
 		constexpr std::uintptr_t kRvaRenderCore         = 0x061FAC30;  // Global RenderCore ptr (+0xF8 -> VRAM budget struct)
+		constexpr std::uintptr_t kRvaMeshSlotTable      = 0x061FACF0;  // Global Mesh SlotTableManager ptr (for live meshDeg telemetry)
 		constexpr std::uintptr_t kRvaSmoothedBudget     = 0x061FAD08;  // Global smoothed Local VRAM budget (10 MB/frame slew-limited in 0x1429D3B40)
 
 		constexpr std::uint32_t kMaxTrackedHandles = 131072;  // 128K handles -> 512 KB flat atomic table
@@ -124,6 +128,8 @@ namespace STQC
 		//  bit  27    : source (1=exact BA2 header, 0=gpuResource/DDS fallback)
 		//  bit  28    : protected signage/kiosk/billboard/poster/screen/decal (promoted to 1K on Very Low)
 		//  bits 29..31: live currentDegrade (0..7) captured whenever BindTexDesc binds a new mip
+		//  bit   6    : PBR auxiliary lighting/mask map (_rough/_metal/_ao/_gloss/_spec -> +1 mip cap)
+		constexpr std::uint32_t kEntryPbrAuxBit          = 1u << 6;
 		constexpr std::uint32_t kEntryWeaponHeroBit      = 1u << 7;
 		constexpr std::uint32_t kEntryThirdPersonHeroBit = 1u << 15;
 		constexpr std::uint32_t kEntryHeroBit            = 1u << 23;
@@ -132,12 +138,13 @@ namespace STQC
 		constexpr std::uint32_t kEntryProtectedBit       = 1u << 28;
 		constexpr std::uint32_t kEntryCurDegMask         = 7u << 29;
 		constexpr std::uint32_t kEntryAllProtectedBits =
-			kEntryProtectedBit | kEntryHeroBit | kEntryWeaponHeroBit | kEntryThirdPersonHeroBit;
+			kEntryProtectedBit | kEntryHeroBit | kEntryWeaponHeroBit | kEntryThirdPersonHeroBit | kEntryPbrAuxBit;
 
 		constexpr std::uint8_t kProtFlagSignage = 1u << 0;
 		constexpr std::uint8_t kProtFlagHero    = 1u << 1;
 		constexpr std::uint8_t kProtFlagWeapon  = 1u << 2;
 		constexpr std::uint8_t kProtFlagApparel = 1u << 3;
+		constexpr std::uint8_t kProtFlagPbrAux  = 1u << 4;
 
 		[[nodiscard]] constexpr std::uint32_t PackCapEntry(
 			std::uint8_t a_min512,
@@ -149,9 +156,9 @@ namespace STQC
 			std::uint8_t a_curDeg = 7,
 			bool         a_hero = false) noexcept
 		{
-			return static_cast<std::uint32_t>(a_min512 & 0x7Fu) |
-			       (static_cast<std::uint32_t>(a_min1K & 0x7Fu) << 8) |
-			       (static_cast<std::uint32_t>(a_min2K & 0x7Fu) << 16) |
+			return static_cast<std::uint32_t>(a_min512 & 0x0Fu) |
+			       (static_cast<std::uint32_t>(a_min1K & 0x0Fu) << 8) |
+			       (static_cast<std::uint32_t>(a_min2K & 0x0Fu) << 16) |
 			       (a_hero ? kEntryHeroBit : 0u) |
 			       kEntryValidBit |
 			       ((static_cast<std::uint32_t>(a_bucket) & 3u) << 25) |
@@ -201,7 +208,11 @@ namespace STQC
 
 		// Flat lock-free O(1) handle table read by DegradeLevel_Calc1/2/3 on worker thread
 		alignas(64) std::atomic<std::uint32_t> g_texCapTable[kMaxTrackedHandles];
+		alignas(64) std::atomic<std::uint32_t> g_texSmoothStamp[kMaxTrackedHandles];
 		std::atomic<std::uint32_t>             g_maxSeenHandle{ 0 };
+		std::atomic<std::uint32_t>             g_smoothTickMs{ 0 };
+		std::atomic<bool>                      g_smoothTransitionsEnabled{ true };
+		std::atomic<std::uint64_t>             g_smoothHysteresisHits{ 0 };
 
 		// Map from 12-byte texture ID -> packed BA2 cap entry (bridging BA2Commit -> BindTexDesc)
 		std::shared_mutex                                      g_ba2MapMutex;
@@ -228,7 +239,10 @@ namespace STQC
 		std::atomic<std::uint32_t>                  g_runtimeHeroIndexed{ 0 };
 		std::atomic<std::uint32_t>                  g_scanApparelIndexed{ 0 };
 		std::atomic<std::uint32_t>                  g_runtimeApparelIndexed{ 0 };
+		std::atomic<std::uint32_t>                  g_scanPbrAuxIndexed{ 0 };
+		std::atomic<std::uint32_t>                  g_runtimePbrAuxIndexed{ 0 };
 		std::atomic<std::uint64_t>                  g_heroPromotedHits{ 0 };
+		std::atomic<std::uint64_t>                  g_pbrAuxCappedHits{ 0 };
 
 		std::uintptr_t g_exeBase = 0;
 
@@ -236,10 +250,12 @@ namespace STQC
 		constexpr std::int32_t     kOffscreenWarmOff = 0xFF;
 		std::atomic<std::int32_t>  g_capTier{ -1 };          // -1=offset mode, 0=512px, 1=1K, 2=2K
 		std::atomic<bool>          g_smartCapEnabled{ true };
+		std::atomic<bool>          g_smartCapPbrAux{ true };
 		std::atomic<std::int32_t>  g_largeTextureMode{ 0 };
 		std::atomic<bool>          g_inSpace{ false };
 		std::atomic<bool>          g_protectSignageOnVeryLow{ true };
 		std::atomic<bool>          g_protectHeroTextures{ true };
+		std::atomic<std::uint64_t> g_dedicatedVramMB{ 0 };
 		// v3.3 Camera-Aware 1st-Person vs 3rd-Person state (lock-free read by ComputeSmartDegrade)
 		std::atomic<bool>          g_cameraAwareEnabled{ true };
 		std::atomic<bool>          g_cameraInThirdPerson{ false };
@@ -248,6 +264,7 @@ namespace STQC
 		std::mutex                 g_cameraReachMutex;
 		float                      g_firstPersonReachScale{ 1.00f };
 		float                      g_thirdPersonReachScale{ 1.25f };
+		float                      g_cameraBaseReachScale{ 1.00f };
 		float                      g_appliedCameraReachScale{ 1.00f };
 		bool                       g_cameraBaseCurvesValid{ false };
 		bool                       g_cameraVramClamped{ false };
@@ -383,6 +400,27 @@ namespace STQC
 		std::atomic<std::int32_t> g_keepUpscalerMode{ 2 };       // 0=Off, 1=AlwaysOn, 2=Auto
 		bool g_restoreMenuUpscaler{ false };  // g_vramMutex; only restore a setting we changed
 
+		// v3.3.1-streamline: Native C-ABI interop with nvSTFix.dll (v0.4.6+)
+		struct NvSTFixInteropAbiV1
+		{
+			std::uint32_t structSize;
+			std::uint32_t apiVersion;
+			std::uint8_t  physicalClampActive;
+			std::uint8_t  residencyPrioActive;
+			std::uint8_t  demoteTexturesActive;
+			std::uint8_t  reserved0;
+			std::uint32_t physicalReserveMiB;
+		};
+		static_assert(sizeof(NvSTFixInteropAbiV1) == 16u, "NvSTFixInteropAbiV1 size mismatch");
+		using PFN_nvSTFix_GetInteropInfo = bool(__cdecl*)(NvSTFixInteropAbiV1*) noexcept;
+
+		std::mutex                g_nvstfixInfoMutex;
+		NvSTFixRuntimeInfo        g_cachedNvSTFixInfo{};
+		std::atomic<bool>         g_nvstfixPhysicalClampActive{ false };
+		std::atomic<bool>         g_nvstfixResPrioActive{ false };
+		std::atomic<bool>         g_nvstfixDemoteTexActive{ false };
+		std::atomic<bool>         g_nvstfixInitialLogEmitted{ false };
+
 		// v3.1.1 Native DisplaySettingSync callback (0x14083CF60) for real live FG/Upscaler teardown
 		// Invoked on Starfield's Main Thread via SFSE::GetTaskInterface()->AddTask() so uiFrameGenerationTech
 		// and uiUpscalingTechnique changes genuinely execute Starfield's view update + DLSS-G/FSR3-FG swapchain
@@ -401,6 +439,24 @@ namespace STQC
 		std::atomic<std::uint64_t>          g_pendingEvictHeals{ 0 };
 		std::int64_t                        g_lastPendingEvictObserved{ 0 };
 		std::uint64_t                       g_pendingEvictStuckSinceMs{ 0 };
+
+		// v3.3.5 Safe Close-Up-Protected Mesh VRAM Guard (0x145E76548 M[0..3] + fMeshLODScreenSize0..3:LOD + 0x1461FACF0)
+		// Keeps M[k] == scale * R[k] (vanilla ~0.75x) so every mesh LOD pre-streams BEFORE the GPU
+		// GeometryLODSelection cross-fade ring begins (eliminates tree/foliage hard-snapping),
+		// while keeping close-up M[0]/R[0] strictly vanilla at T1/T2.
+		volatile float*                     g_meshLodThresholdsPtr = nullptr;
+		const std::uint8_t* const*          g_meshSlotTablePtr     = nullptr;
+		std::array<RE::Setting*, 4>         g_meshRenderSettings{ nullptr, nullptr, nullptr, nullptr };
+		std::mutex                          g_meshGuardMutex;
+		std::atomic<bool>                   g_meshGuardRequested{ false };
+		std::atomic<bool>                   g_meshGuardDebugLog{ true };
+		std::atomic<std::int32_t>           g_meshGuardAppliedTier{ 0 };
+		bool                                g_meshBaseCaptured{ false };
+		std::array<float, 4>                g_meshBaseThresholds{ 0.0f, 0.0f, 0.0f, 0.0f };
+		std::array<float, 4>                g_meshBaseRenderSize{ 0.0f, 0.0f, 0.0f, 0.0f };
+		float                               g_meshPreStreamScale{ 0.75f };
+		std::uint64_t                       g_meshGuardLastStepMs{ 0 };
+		std::uint32_t                       g_meshGuardT3Polls{ 0 };
 
 		std::atomic<bool>          g_hooksAttempted{ false };
 		std::atomic<bool>          g_degradeHooksInstalled{ false };
@@ -568,6 +624,29 @@ namespace STQC
 			return false;
 		}
 
+		[[nodiscard]] bool IsPbrAuxSuffix(std::string_view a_lowerPath) noexcept
+		{
+			if (a_lowerPath.ends_with(".dds"sv)) {
+				a_lowerPath.remove_suffix(4);
+			}
+			static constexpr std::string_view kAuxSuffixes[] = {
+				"_rough"sv, "_roughness"sv,
+				"_metal"sv, "_metalness"sv, "_metallic"sv,
+				"_ao"sv, "_ambientocclusion"sv,
+				"_gloss"sv, "_glossiness"sv,
+				"_spec"sv, "_specular"sv,
+				"_cavity"sv, "_translucency"sv,
+				"_subsurface"sv, "_sss"sv,
+				"_coat"sv, "_clearcoat"sv
+			};
+			for (const auto suf : kAuxSuffixes) {
+				if (a_lowerPath.ends_with(suf)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		[[nodiscard]] std::uint8_t ClassifyProtectedPath(std::string_view a_rawPath) noexcept
 		{
 			if (a_rawPath.empty()) {
@@ -593,15 +672,20 @@ namespace STQC
 
 			const std::string_view p{ buf, len };
 
-			// Fast reject for distant terrain/LOD/sky/water textures
+			// Fast reject for distant LOD/space planet/sky/water textures
 			if (p.find("textures/lod/"sv) != std::string_view::npos ||
 			    p.find("/lod/"sv) != std::string_view::npos ||
-			    p.find("landscape/"sv) != std::string_view::npos ||
 			    p.find("planets/"sv) != std::string_view::npos ||
-			    p.find("terrain/"sv) != std::string_view::npos ||
 			    p.find("sky/"sv) != std::string_view::npos ||
 			    p.find("water/"sv) != std::string_view::npos) {
 				return 0u;
+			}
+
+			// Terrain/landscape never qualify as Signage/Hero, but their low-frequency PBR aux maps
+			// (_rough/_metal/_ao) are prime candidates for +1 mip VRAM savings.
+			if (p.find("landscape/"sv) != std::string_view::npos ||
+			    p.find("terrain/"sv) != std::string_view::npos) {
+				return IsPbrAuxSuffix(p) ? kProtFlagPbrAux : 0u;
 			}
 
 			std::uint8_t flags = 0u;
@@ -653,6 +737,9 @@ namespace STQC
 			// 2. Signage / Kiosk / Billboard / Poster / Screen / Decal (Signage1K)
 			if (p.find("clothes/"sv) != std::string_view::npos ||
 			    p.find("actors/"sv) != std::string_view::npos) {
+				if (flags == 0u && IsPbrAuxSuffix(p)) {
+					return kProtFlagPbrAux;
+				}
 				return flags;
 			}
 
@@ -691,12 +778,18 @@ namespace STQC
 				};
 				for (const auto ex : kEnvDecalExclude) {
 					if (p.find(ex) != std::string_view::npos) {
+						if (flags == 0u && IsPbrAuxSuffix(p)) {
+							return kProtFlagPbrAux;
+						}
 						return flags;
 					}
 				}
 				return static_cast<std::uint8_t>(flags | kProtFlagSignage);
 			}
 
+			if (flags == 0u && IsPbrAuxSuffix(p)) {
+				return kProtFlagPbrAux;
+			}
 			return flags;
 		}
 
@@ -705,7 +798,8 @@ namespace STQC
 			return ((a_flags & kProtFlagSignage) ? kEntryProtectedBit : 0u) |
 			       ((a_flags & kProtFlagHero) ? kEntryHeroBit : 0u) |
 			       ((a_flags & kProtFlagWeapon) ? kEntryWeaponHeroBit : 0u) |
-			       ((a_flags & kProtFlagApparel) ? kEntryThirdPersonHeroBit : 0u);
+			       ((a_flags & kProtFlagApparel) ? kEntryThirdPersonHeroBit : 0u) |
+			       ((a_flags & kProtFlagPbrAux) ? kEntryPbrAuxBit : 0u);
 		}
 
 		[[nodiscard]] bool IsActiveHeroEntry(std::uint32_t a_packed) noexcept
@@ -738,7 +832,14 @@ namespace STQC
 		{
 			const auto store = [&] {
 				if (a_handle < kMaxTrackedHandles) {
-					g_texCapTable[a_handle].store(a_packed, std::memory_order_relaxed);
+					const std::uint32_t prev    = g_texCapTable[a_handle].exchange(a_packed, std::memory_order_relaxed);
+					const std::uint32_t prevDeg = (prev & kEntryValidBit) ? ((prev >> 29) & 7u) : 7u;
+					const std::uint32_t newDeg  = (a_packed >> 29) & 7u;
+					if (newDeg < 7u && newDeg != prevDeg) {
+						const std::uint32_t now32 = g_smoothTickMs.load(std::memory_order_relaxed);
+						const std::uint32_t stamp = (now32 != 0u) ? now32 : static_cast<std::uint32_t>(NowMs());
+						g_texSmoothStamp[a_handle].store(stamp ? stamp : 1u, std::memory_order_relaxed);
+					}
 					UpdateMaxSeenHandle(a_handle);
 				}
 				return a_packed;
@@ -811,6 +912,9 @@ namespace STQC
 			}
 			if (added & kProtFlagApparel) {
 				g_runtimeApparelIndexed.fetch_add(1, std::memory_order_relaxed);
+			}
+			if (added & kProtFlagPbrAux) {
+				g_runtimePbrAuxIndexed.fetch_add(1, std::memory_order_relaxed);
 			}
 		}
 
@@ -1100,6 +1204,7 @@ namespace STQC
 				std::uint32_t insertedSignage = 0;
 				std::uint32_t insertedHero    = 0;
 				std::uint32_t insertedApparel = 0;
+				std::uint32_t insertedPbrAux  = 0;
 				{
 					std::unique_lock lock{ g_protectedIdMutex };
 					g_protectedTexIds.reserve(g_protectedTexIds.size() + collected.size());
@@ -1116,11 +1221,15 @@ namespace STQC
 						if (added & kProtFlagApparel) {
 							++insertedApparel;
 						}
+						if (added & kProtFlagPbrAux) {
+							++insertedPbrAux;
+						}
 					}
 				}
 				g_scanProtectedIndexed.store(insertedSignage, std::memory_order_release);
 				g_scanHeroIndexed.store(insertedHero, std::memory_order_release);
 				g_scanApparelIndexed.store(insertedApparel, std::memory_order_release);
+				g_scanPbrAuxIndexed.store(insertedPbrAux, std::memory_order_release);
 				const auto earlyTagged = FinishEarlyBindings();
 
 				// Retroactively tag any BA2 metadata entries committed while the scan was running
@@ -1141,7 +1250,7 @@ namespace STQC
 
 				const auto elapsed = NowMs() - t0;
 				REX::INFO(
-					"STQC PriorityTiers: scanned {} BA2 archives in {} ms (BA2 matches={}, loose DDS matches={}, newSignage={}, newHero={}, newApparel3P={}, early handles={}, retroTagged={}).",
+					"STQC PriorityTiers: scanned {} BA2 archives in {} ms (BA2 matches={}, loose DDS matches={}, newSignage={}, newHero={}, newApparel3P={}, newPbrAux={}, early handles={}, retroTagged={}).",
 					scannedArchives,
 					elapsed,
 					ba2Matches,
@@ -1149,6 +1258,7 @@ namespace STQC
 					insertedSignage,
 					insertedHero,
 					insertedApparel,
+					insertedPbrAux,
 					earlyTagged,
 					retroTagged);
 			} catch (const std::exception& e) {
@@ -1176,11 +1286,18 @@ namespace STQC
 			                        g_texCapTable[a_handle].load(std::memory_order_relaxed) : 0u;
 			const auto purge = g_purgeBoost.load(std::memory_order_relaxed);
 			const auto panic = g_panicBoost.load(std::memory_order_relaxed) + purge;
-			const bool isValid = (packed & kEntryValidBit) != 0u;
-			const bool isHero  = IsActiveHeroEntry(packed);
-			// Under mild watchdog relief (panic > 0, no Emergency Purge), Hero textures absorb
-			// 1 fewer mip step so 1st-person weapons, NPC faces, and ship cockpits yield last.
-			const std::int32_t effectivePanic = (purge == 0 && isHero && panic > 0) ? (panic - 1) : panic;
+			const bool isValid   = (packed & kEntryValidBit) != 0u;
+			const bool isHero    = IsActiveHeroEntry(packed);
+			const bool isSignage = isValid && ((packed & kEntryProtectedBit) != 0u) &&
+			                       g_protectSignageOnVeryLow.load(std::memory_order_relaxed);
+			// Under Watchdog relief (panic > 0, no Emergency Purge), shield protected Hero and
+			// Signage/Billboard textures from harsh mip drops (0 extra mips in Stage 1 [+2],
+			// max +1 mip in Stage 2 [+3]) so billboards, signs, faces, weapons, and cockpits stay
+			// readable while ~7,000 non-protected world textures absorb the full emergency relief.
+			const std::int32_t effectivePanic =
+				(purge == 0 && (isHero || isSignage) && panic > 0)
+					? ((panic >= 3) ? 1 : 0)
+					: panic;
 
 			// Keep the game's requested mip (including the offscreen sentinel).
 			// Only temporary VRAM relief can reduce it, never a preset cap or offset.
@@ -1196,12 +1313,48 @@ namespace STQC
 				return static_cast<std::uint32_t>(maxDeg);
 			}
 
+			const std::uint32_t nativeBucket = (packed >> 25) & 3u;
+			const bool isPbrAux = isValid && ((packed & kEntryPbrAuxBit) != 0u) &&
+			                      !isHero && !isSignage &&
+			                      g_smartCapPbrAux.load(std::memory_order_relaxed);
+
+			auto applySmoothDowngrade = [&](std::int32_t a_desired, std::int32_t a_floorDeg) noexcept -> std::int32_t {
+				if (!g_smoothTransitionsEnabled.load(std::memory_order_relaxed) ||
+				    offscreen ||
+				    a_cx == 0u ||
+				    panic > 0 ||
+				    !isValid ||
+				    a_handle >= kMaxTrackedHandles ||
+				    g_vramHighPressure.load(std::memory_order_relaxed)) {
+					return a_desired;
+				}
+				const std::int32_t curDeg = static_cast<std::int32_t>((packed >> 29) & 7u);
+				// Never hold a texture sharper than its active preset SmartCap/offset floor so
+				// lowering presets in Gameplay Options always applies immediately.
+				if (curDeg >= 7 || curDeg < a_floorDeg || a_desired <= curDeg) {
+					return a_desired;
+				}
+				const std::uint32_t now32 = g_smoothTickMs.load(std::memory_order_relaxed);
+				const std::uint32_t stamp = g_texSmoothStamp[a_handle].load(std::memory_order_relaxed);
+				if (now32 != 0u && stamp != 0u && static_cast<std::uint32_t>(now32 - stamp) < 1200u) {
+					g_smoothHysteresisHits.fetch_add(1, std::memory_order_relaxed);
+					return curDeg;
+				}
+				if (a_desired > curDeg + 1) {
+					g_smoothHysteresisHits.fetch_add(1, std::memory_order_relaxed);
+					return curDeg + 1;
+				}
+				return a_desired;
+			};
+
 			std::int32_t desired = static_cast<std::int32_t>(a_cx & 0xFFFFu);
 			if (useCap && isValid) {
 				// Priority Protection Tiers:
 				//  - Signage1K: keeps readable signage/kiosks/screens at 1K on Very Low (tier 0)
 				//  - Hero (weapons, NPC faces/eyes, ship cockpits): promotes to 1K on Very Low (tier 0)
 				//    and to 2K on Low (tier 1) while VRAM is healthy (panic == 0 && !highPressure).
+				//  - PBR Aux (_rough/_metal/_ao/_gloss/_spec): +1 extra mip cap on native >= 1K maps
+				//    to save ~20-30% texture VRAM while keeping albedo & normals razor-sharp.
 				//  Never exempts during Emergency Purge (purge > 0).
 				const bool promoteSignage = purge == 0 && tier == 0 && ((packed & kEntryProtectedBit) != 0u) &&
 				                            g_protectSignageOnVeryLow.load(std::memory_order_relaxed);
@@ -1213,19 +1366,38 @@ namespace STQC
 				} else if (promoteSignage) {
 					effectiveTier = 1;
 				}
-				const std::int32_t capMin     = static_cast<std::int32_t>((packed >> (effectiveTier * 8)) & 0x7Fu);
-				const std::int32_t baseCapMin = static_cast<std::int32_t>((packed >> (tier * 8)) & 0x7Fu);
+				std::int32_t       capMin     = static_cast<std::int32_t>((packed >> (effectiveTier * 8)) & 0x0Fu);
+				const std::int32_t baseCapMin = static_cast<std::int32_t>((packed >> (tier * 8)) & 0x0Fu);
 				if (promoteHero && capMin < baseCapMin) {
 					g_heroPromotedHits.fetch_add(1, std::memory_order_relaxed);
 				} else if (promoteSignage && capMin < baseCapMin) {
 					g_signagePromotedHits.fetch_add(1, std::memory_order_relaxed);
+				} else if (isPbrAux && nativeBucket >= 1u) {
+					const std::int32_t auxCap = std::min(capMin + 1, maxDeg);
+					if (auxCap > capMin) {
+						capMin = auxCap;
+						g_pbrAuxCappedHits.fetch_add(1, std::memory_order_relaxed);
+					}
 				}
-				desired = std::max(desired, capMin) + effectivePanic;
+				desired = std::clamp(std::max(desired, capMin) + effectivePanic, 0, maxDeg);
+				desired = applySmoothDowngrade(desired, capMin);
 				return static_cast<std::uint32_t>(std::clamp(desired, 0, maxDeg));
 			}
 
 			// Uniform offset mode (Vanilla/High/Ultra, SmartCap disabled, or handle not yet seen)
-			desired += g_userDegradeOffset.load(std::memory_order_relaxed) + effectivePanic;
+			const std::int32_t userOff = g_userDegradeOffset.load(std::memory_order_relaxed);
+			std::int32_t       floorDeg = std::max(0, userOff);
+			desired += userOff + effectivePanic;
+			if (isPbrAux && nativeBucket >= 2u) {
+				const std::int32_t auxMin = std::min(1, maxDeg);
+				floorDeg = std::max(floorDeg, auxMin);
+				if (desired < auxMin) {
+					desired = auxMin;
+					g_pbrAuxCappedHits.fetch_add(1, std::memory_order_relaxed);
+				}
+			}
+			desired = std::clamp(desired, 0, maxDeg);
+			desired = applySmoothDowngrade(desired, floorDeg);
 			return static_cast<std::uint32_t>(std::clamp(desired, 0, maxDeg));
 		}
 
@@ -1527,6 +1699,7 @@ namespace STQC
 				}
 
 				g_dxgiAdapter3 = bestAdapter.Detach();
+				g_dedicatedVramMB.store(bestDedicated / (1024ULL * 1024ULL), std::memory_order_release);
 				g_dxgiReady.store(true, std::memory_order_release);
 
 				DXGI_QUERY_VIDEO_MEMORY_INFO localInfo{};
@@ -2584,29 +2757,35 @@ namespace STQC
 			// Proactive WDDM residency protection: every 5s during gameplay (or immediately on
 			// pressure transitions), keep RenderGraph & Streamline slabs HIGH and apply asymmetric
 			// LOW/NORMAL priority to cold GlobalGpuMemoryManager texture/mesh slabs.
+			// When nvSTFix v0.4.6+ is actively managing texture-heap residency (MINIMUM priority),
+			// STQC yields gm slab demotion to nvSTFix to eliminate WDDM priority tug-of-war while
+			// still reinforcing RenderGraph & Streamline HIGH slabs every 5s.
 			if (!g_isLoadingMenuOpen.load(std::memory_order_acquire) &&
 			    !g_isMainMenuOpen.load(std::memory_order_acquire) &&
 			    g_maxSeenHandle.load(std::memory_order_relaxed) >= 128u) {
-				const auto now        = NowMs();
-				const auto last       = g_lastProactivePrioBoostMs.load(std::memory_order_relaxed);
-				const bool wantDemote = g_demoteColdTexturesToLow.load(std::memory_order_acquire);
-				const bool stateFlip  = (wantDemote != g_lastAppliedGmDemote.load(std::memory_order_relaxed));
-				const bool periodic   = (last == 0 || (now - last) >= 5000ULL);
+				const auto now              = NowMs();
+				const auto last             = g_lastProactivePrioBoostMs.load(std::memory_order_relaxed);
+				const bool nvstHandlesGm    = g_nvstfixDemoteTexActive.load(std::memory_order_acquire);
+				const bool wantDemote       = g_demoteColdTexturesToLow.load(std::memory_order_acquire);
+				const bool stateFlip        = !nvstHandlesGm && (wantDemote != g_lastAppliedGmDemote.load(std::memory_order_relaxed));
+				const bool periodic         = (last == 0 || (now - last) >= 5000ULL);
 				if (stateFlip || periodic) {
 					if (periodic) {
 						g_lastProactivePrioBoostMs.store(now, std::memory_order_relaxed);
 						BoostHotSlabsResidencySEH();
 					}
-					std::uint32_t gmChanged = 0;
-					UpdateAsymmetricGmResidencySEH(wantDemote, gmChanged);
-					g_lastAppliedGmDemote.store(wantDemote, std::memory_order_relaxed);
-					if (gmChanged > 0) {
-						g_gmResidencyChanges.fetch_add(1u, std::memory_order_relaxed);
-						if (stateFlip && g_vramWatchdogDebugLog.load(std::memory_order_relaxed)) {
-							REX::DEBUG(
-								"STQC: Asymmetric WDDM residency -> gm={} ({} slabs updated).",
-								wantDemote ? "LOW" : "NORMAL",
-								gmChanged);
+					if (!nvstHandlesGm) {
+						std::uint32_t gmChanged = 0;
+						UpdateAsymmetricGmResidencySEH(wantDemote, gmChanged);
+						g_lastAppliedGmDemote.store(wantDemote, std::memory_order_relaxed);
+						if (gmChanged > 0) {
+							g_gmResidencyChanges.fetch_add(1u, std::memory_order_relaxed);
+							if (stateFlip && g_vramWatchdogDebugLog.load(std::memory_order_relaxed)) {
+								REX::DEBUG(
+									"STQC: Asymmetric WDDM residency -> gm={} ({} slabs updated).",
+									wantDemote ? "LOW" : "NORMAL",
+									gmChanged);
+							}
 						}
 					}
 					static std::uint64_t lastSample = 0;
@@ -2760,6 +2939,52 @@ namespace STQC
 				out.push_back(c);
 			}
 			return out;
+		}
+
+		NvSTFixRuntimeInfo RefreshNvSTFixInteropImpl(bool a_logDetails) noexcept
+		{
+			NvSTFixRuntimeInfo info{};
+			HMODULE            nvstMod = GetModuleHandleW(L"nvSTFix.dll");
+			if (nvstMod) {
+				info.detected = true;
+				const auto getInterop = reinterpret_cast<PFN_nvSTFix_GetInteropInfo>(
+					GetProcAddress(nvstMod, "nvSTFix_GetInteropInfo"));
+				if (getInterop) {
+					NvSTFixInteropAbiV1 abi{};
+					abi.structSize = sizeof(abi);
+					if (getInterop(&abi) && abi.apiVersion >= 1u) {
+						info.interopAvailable     = true;
+						info.physicalClampActive  = (abi.physicalClampActive != 0u);
+						info.residencyPrioActive  = (abi.residencyPrioActive != 0u);
+						info.demoteTexturesActive = (abi.demoteTexturesActive != 0u);
+						info.physicalReserveMiB   = abi.physicalReserveMiB;
+					}
+				}
+			}
+
+			{
+				std::scoped_lock lock{ g_nvstfixInfoMutex };
+				g_cachedNvSTFixInfo = info;
+			}
+			g_nvstfixPhysicalClampActive.store(info.physicalClampActive, std::memory_order_release);
+			g_nvstfixResPrioActive.store(info.residencyPrioActive, std::memory_order_release);
+			g_nvstfixDemoteTexActive.store(info.demoteTexturesActive, std::memory_order_release);
+
+			if (a_logDetails && info.detected && !g_nvstfixInitialLogEmitted.exchange(true, std::memory_order_acq_rel)) {
+				if (info.interopAvailable) {
+					REX::INFO(
+						"STQC: nvSTFix.dll native interop active (physicalClamp={}, reserve={} MiB, residencyPrio={}, demoteTex={}) — "
+						"coordinating physical-clamped streaming margins, Watchdog thresholds, and WDDM texture residency.",
+						info.physicalClampActive,
+						info.physicalReserveMiB,
+						info.residencyPrioActive,
+						info.demoteTexturesActive);
+				} else {
+					REX::WARN(
+						"STQC: Legacy nvSTFix.dll detected without nvSTFix_GetInteropInfo export — update nvSTFix to v0.4.6+ for automatic VRAM margin & residency interop.");
+				}
+			}
+			return info;
 		}
 
 		DlssRuntimeInfo RefreshDlssRuntimeInfoImpl(bool a_logDetails) noexcept
@@ -3068,12 +3293,22 @@ namespace STQC
 				"fLODDegradeDistance2:LOD"sv,
 				"fLODDegradeDistance3:LOD"sv
 			};
-			const float scale = std::clamp(a_effectiveScale, 0.35f, 3.00f);
+			const float scale      = std::clamp(a_effectiveScale, 0.35f, 3.00f);
+			const bool  smooth     = g_smoothTransitionsEnabled.load(std::memory_order_relaxed);
+			const float totalReach = g_cameraBaseReachScale * scale;
+			std::array<float, 4> effScreen{};
+			std::array<float, 4> effDist{};
+			if (smooth && totalReach < 1.0f && g_cameraBaseReachScale <= 1.05f) {
+				ComputeDistanceReachCurve(totalReach, true, effScreen, effDist);
+			} else {
+				for (std::size_t i = 0; i < 4; ++i) {
+					effScreen[i] = std::clamp(g_cameraBaseScreenSize[i] / scale, 0.004f, 0.80f);
+					effDist[i]   = std::clamp(g_cameraBaseLodDist[i] * scale, 2.0f, 400.0f);
+				}
+			}
 			for (std::size_t i = 0; i < 4; ++i) {
-				const float effScreen = std::clamp(g_cameraBaseScreenSize[i] / scale, 0.004f, 0.80f);
-				const float effDist   = std::clamp(g_cameraBaseLodDist[i] * scale, 2.0f, 400.0f);
-				(void)WriteEngineSettingHook<float>(kScreenKeys[i], effScreen);
-				(void)WriteEngineSettingHook<float>(kDistKeys[i], effDist);
+				(void)WriteEngineSettingHook<float>(kScreenKeys[i], effScreen[i]);
+				(void)WriteEngineSettingHook<float>(kDistKeys[i], effDist[i]);
 			}
 			g_appliedCameraReachScale = scale;
 		}
@@ -3138,8 +3373,11 @@ namespace STQC
 				g_cameraInThirdPerson.store(nextThird, std::memory_order_release);
 			}
 
-			const bool vramTight = a_purgeActive || a_panicBoost > 0 || a_engState == 3 || a_pct >= 88ULL;
-			const bool vramRelax = !a_purgeActive && a_panicBoost == 0 && a_engState != 3 && a_pct <= 82ULL;
+			const bool nvstClamp = g_nvstfixPhysicalClampActive.load(std::memory_order_acquire);
+			const bool vramTight = a_purgeActive || a_panicBoost > 0 || a_engState == 3 ||
+			                       (nvstClamp ? (a_pct >= 98ULL) : (a_pct >= 88ULL));
+			const bool vramRelax = !a_purgeActive && a_panicBoost == 0 && a_engState != 3 &&
+			                       (nvstClamp ? (a_pct <= 94ULL) : (a_pct <= 82ULL));
 			if (vramTight) {
 				g_cameraVramClamped = true;
 			} else if (vramRelax) {
@@ -3157,6 +3395,270 @@ namespace STQC
 					effectiveScale,
 					(g_cameraVramClamped && desiredScale > 1.0f) ? " [VRAM-clamped]" : "",
 					nextThird ? "Faces+Cockpits+Spacesuits/Apparel" : "Faces+Cockpits+Weapons");
+			}
+		}
+
+		struct MeshLodStatsSnapshot
+		{
+			bool          valid{ false };
+			std::uint32_t totalValid{ 0 };
+			std::uint32_t multiLod{ 0 };
+			std::uint32_t deg[4]{ 0, 0, 0, 0 };
+		};
+
+		[[nodiscard]] MeshLodStatsSnapshot ReadMeshLodStatsSEH(const std::uint8_t* const* a_tablePtr) noexcept
+		{
+			MeshLodStatsSnapshot snap{};
+			if (!a_tablePtr) {
+				return snap;
+			}
+			__try {
+				const std::uint8_t* mgr = *a_tablePtr;
+				if (!mgr) {
+					return snap;
+				}
+				const std::uint64_t rawCap = *reinterpret_cast<const std::uint64_t*>(mgr + 0x38);
+				const std::uint32_t cap    = static_cast<std::uint32_t>((rawCap >> 23) & 0x7FFFFFu);
+				if (cap == 0u || cap > 262144u) {
+					return snap;
+				}
+				const auto* masks  = *reinterpret_cast<const std::uint64_t* const*>(mgr + 0x20);
+				const auto* chunks = *reinterpret_cast<const std::uint8_t* const* const*>(mgr + 0x48);
+				if (!masks || !chunks) {
+					return snap;
+				}
+				const std::uint32_t numChunks = (cap + 63u) / 64u;
+				for (std::uint32_t c = 0u; c < numChunks; ++c) {
+					std::uint64_t mask = masks[c];
+					if (mask == 0ULL) {
+						continue;
+					}
+					const std::uint8_t* chunk = chunks[c];
+					if (!chunk) {
+						continue;
+					}
+					while (mask != 0ULL) {
+						unsigned long bitIdx = 0;
+						_BitScanForward64(&bitIdx, mask);
+						mask &= (mask - 1ULL);
+						const std::uint32_t idx = c * 64u + static_cast<std::uint32_t>(bitIdx);
+						if (idx >= cap) {
+							break;
+						}
+						const std::uint8_t curLod = chunk[static_cast<std::size_t>(bitIdx) * 4u + 0x300u];
+						const std::uint8_t maxLod = chunk[static_cast<std::size_t>(bitIdx) * 4u + 0x301u];
+						++snap.totalValid;
+						if (maxLod > 0u) {
+							++snap.multiLod;
+							++snap.deg[curLod < 3u ? curLod : 3u];
+						}
+					}
+				}
+				snap.valid = true;
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				snap = {};
+			}
+			return snap;
+		}
+
+		void ApplyMeshThresholdTierLocked(std::int32_t a_tier, const char* a_reason) noexcept
+		{
+			if (!g_meshLodThresholdsPtr || !g_meshBaseCaptured) {
+				return;
+			}
+			const auto& bR    = g_meshBaseRenderSize;
+			const auto& bM    = g_meshBaseThresholds;
+			const float scale = g_meshPreStreamScale;
+
+			// Adjust render cross-fade thresholds R[0..3] (fMeshLODScreenSize0..3:LOD) AND streaming
+			// thresholds M[0..3] = scale * R[0..3] in lockstep so Starfield ALWAYS pre-streams the
+			// next mesh LOD BEFORE its dithered cross-fade starts (no abrupt tree/foliage snapping).
+			// Close-up R[0]/M[0] remain 100% vanilla in T1 and T2.
+			std::array<float, 4> r = bR;
+			if (a_tier == 1) {
+				// T1 Proactive: close-up 100% vanilla; gently tighten distant/offscreen LOD 1/2/3.
+				r[0] = bR[0];
+				r[1] = std::min(r[0] * 0.62f, bR[1] * 1.15f);
+				r[2] = std::min(r[1] * 0.65f, bR[2] * 1.35f);
+				r[3] = std::min(r[2] * 0.65f, bR[3] * 1.60f);
+			} else if (a_tier == 2) {
+				// T2 Elevated VRAM: close-up STILL 100% vanilla (0.20 / 0.15); firmer far/mid-far trim.
+				r[0] = bR[0];
+				r[1] = std::min(r[0] * 0.70f, bR[1] * 1.30f);
+				r[2] = std::min(r[1] * 0.70f, bR[2] * 1.70f);
+				r[3] = std::min(r[2] * 0.70f, bR[3] * 2.20f);
+			} else if (a_tier >= 3) {
+				// T3 Emergency (sustained physical overshoot / Watchdog panic only):
+				// mild +8% nudge on R[0] (still keeps close-up stairs/trees at LOD 0), firmer distant eviction.
+				r[0] = std::min(0.22f, bR[0] * 1.08f);
+				r[1] = std::min(r[0] * 0.74f, bR[1] * 1.45f);
+				r[2] = std::min(r[1] * 0.74f, bR[2] * 2.00f);
+				r[3] = std::min(r[2] * 0.74f, bR[3] * 2.60f);
+			}
+
+			// Enforce strict descending order R[0] >= R[1] >= R[2] >= R[3] >= baseR[3].
+			r[0] = std::max(r[0], bR[0]);
+			r[1] = std::clamp(r[1], bR[1], r[0]);
+			r[2] = std::clamp(r[2], bR[2], r[1]);
+			r[3] = std::clamp(r[3], bR[3], r[2]);
+
+			std::array<float, 4> m = bM;
+			if (a_tier > 0) {
+				for (std::size_t i = 0; i < 4; ++i) {
+					m[i] = std::max(bM[i], r[i] * scale);
+				}
+				m[1] = std::clamp(m[1], bM[1], m[0]);
+				m[2] = std::clamp(m[2], bM[2], m[1]);
+				m[3] = std::clamp(m[3], bM[3], m[2]);
+			}
+
+			// Write render fade rings (fMeshLODScreenSize0..3:LOD) first so cross-fade stays synced.
+			for (std::size_t i = 0; i < 4; ++i) {
+				if (g_meshRenderSettings[i] && g_meshRenderSettings[i]->Is<float>()) {
+					g_meshRenderSettings[i]->SetValue(r[i]);
+				}
+			}
+			g_meshLodThresholdsPtr[0] = m[0];
+			g_meshLodThresholdsPtr[1] = m[1];
+			g_meshLodThresholdsPtr[2] = m[2];
+			g_meshLodThresholdsPtr[3] = m[3];
+			g_meshGuardAppliedTier.store(a_tier, std::memory_order_release);
+
+			if (g_meshGuardDebugLog.load(std::memory_order_relaxed)) {
+				REX::DEBUG(
+					"STQC: SafeMeshVramGuard -> T{} ({}) R=[{:.4f}, {:.4f}, {:.4f}, {:.4f}] M=[{:.4f}, {:.4f}, {:.4f}, {:.4f}].",
+					a_tier,
+					a_reason ? a_reason : "update",
+					r[0],
+					r[1],
+					r[2],
+					r[3],
+					m[0],
+					m[1],
+					m[2],
+					m[3]);
+			}
+		}
+
+		void UpdateMeshVramGuard(
+			std::uint64_t a_now,
+			std::uint64_t a_usageMB,
+			std::uint64_t a_budgetMB,
+			std::uint64_t a_pct,
+			std::uint8_t  a_engState,
+			std::int32_t  a_panicBoost,
+			bool          a_purgeActive) noexcept
+		{
+			if (!g_meshLodThresholdsPtr) {
+				return;
+			}
+			std::unique_lock lock{ g_meshGuardMutex, std::try_to_lock };
+			if (!lock.owns_lock()) {
+				return;
+			}
+			if (!g_meshBaseCaptured) {
+				const float m0 = g_meshLodThresholdsPtr[0];
+				const float m1 = g_meshLodThresholdsPtr[1];
+				const float m2 = g_meshLodThresholdsPtr[2];
+				const float m3 = g_meshLodThresholdsPtr[3];
+				if (!(m0 > 0.001f && m0 < 1.0f && m3 > 0.0f && m0 >= m1 && m1 >= m2 && m2 >= m3)) {
+					return;
+				}
+				static constexpr std::array<std::string_view, 4> kMeshKeys = {
+					"fMeshLODScreenSize0:LOD"sv,
+					"fMeshLODScreenSize1:LOD"sv,
+					"fMeshLODScreenSize2:LOD"sv,
+					"fMeshLODScreenSize3:LOD"sv
+				};
+				std::array<float, 4> rVals{};
+				bool                 allRenderFound = true;
+				for (std::size_t i = 0; i < 4; ++i) {
+					auto* s = FindEngineSetting(kMeshKeys[i]);
+					if (s && s->Is<float>()) {
+						g_meshRenderSettings[i] = s;
+						rVals[i]                = s->GetValue(0.0f);
+					} else {
+						allRenderFound = false;
+					}
+				}
+				if (allRenderFound && rVals[0] > m0 && rVals[0] < 1.0f && rVals[3] > 0.0f &&
+				    rVals[0] >= rVals[1] && rVals[1] >= rVals[2] && rVals[2] >= rVals[3]) {
+					g_meshBaseRenderSize = rVals;
+					g_meshPreStreamScale = std::clamp(m0 / rVals[0], 0.50f, 0.90f);
+				} else {
+					g_meshPreStreamScale = 0.75f;
+					for (std::size_t i = 0; i < 4; ++i) {
+						g_meshBaseRenderSize[i] = g_meshLodThresholdsPtr[i] / g_meshPreStreamScale;
+					}
+				}
+				g_meshBaseThresholds = { m0, m1, m2, m3 };
+				g_meshBaseCaptured   = true;
+				REX::INFO(
+					"STQC: SafeMeshVramGuard captured vanilla thresholds R=[{:.4f}, {:.4f}, {:.4f}, {:.4f}] M=[{:.4f}, {:.4f}, {:.4f}, {:.4f}] (scale={:.3f}, synced={}, active={}).",
+					g_meshBaseRenderSize[0],
+					g_meshBaseRenderSize[1],
+					g_meshBaseRenderSize[2],
+					g_meshBaseRenderSize[3],
+					m0,
+					m1,
+					m2,
+					m3,
+					g_meshPreStreamScale,
+					allRenderFound,
+					g_meshGuardRequested.load(std::memory_order_relaxed));
+			}
+
+			const std::int32_t curTier = g_meshGuardAppliedTier.load(std::memory_order_relaxed);
+			if (!g_meshGuardRequested.load(std::memory_order_acquire)) {
+				g_meshGuardT3Polls = 0;
+				if (curTier != 0) {
+					ApplyMeshThresholdTierLocked(0, "disabled");
+				}
+				return;
+			}
+
+			// Anti-oscillation tiering:
+			//  - T1: healthy VRAM (proactive distant trim, 100% vanilla close-up)
+			//  - T2: elevated VRAM / normal engine budget state 2 or 3 (100% vanilla close-up)
+			//  - T3: emergency ONLY (Watchdog panic, purge, or sustained physical overshoot >= budget+128 MB)
+			// Long 8s downward hold prevents visible LOD pulsing while standing still in cities.
+			const bool nvstClamp = g_nvstfixPhysicalClampActive.load(std::memory_order_acquire);
+			const bool rawT3 = a_purgeActive ||
+			                   a_panicBoost > 0 ||
+			                   (nvstClamp
+			                        ? (a_budgetMB > 0 && a_usageMB >= a_budgetMB + 128ULL)
+			                        : (a_pct >= 96ULL));
+			if (rawT3) {
+				++g_meshGuardT3Polls;
+			} else {
+				g_meshGuardT3Polls = 0;
+			}
+			const bool wantT3 = a_purgeActive || a_panicBoost > 0 || g_meshGuardT3Polls >= 3u;
+			const bool wantT2 = (a_engState >= 2) || (nvstClamp ? (a_pct >= 90ULL) : (a_pct >= 84ULL));
+
+			const std::int32_t desiredTier = wantT3 ? 3 : (wantT2 ? 2 : 1);
+			std::int32_t       nextTier    = curTier;
+
+			if (desiredTier > curTier) {
+				nextTier              = desiredTier;
+				g_meshGuardLastStepMs = a_now;
+			} else if (desiredTier < curTier) {
+				const bool heldEnough = (a_now - g_meshGuardLastStepMs) >= 8000ULL;
+				const bool clearMargin =
+					(curTier == 3)
+						? (!rawT3 && (a_budgetMB == 0 || a_usageMB <= a_budgetMB))
+						: (a_engState == 1 && (nvstClamp ? (a_pct <= 82ULL) : (a_pct <= 76ULL)));
+				if (heldEnough && clearMargin) {
+					nextTier              = curTier - 1;
+					g_meshGuardLastStepMs = a_now;
+				}
+			}
+
+			if (nextTier != curTier) {
+				const char* reason =
+					(nextTier == 3) ? "EmergencyVRAM" :
+					(nextTier == 2) ? "ElevatedVRAM" : "Proactive";
+				ApplyMeshThresholdTierLocked(nextTier, reason);
 			}
 		}
 
@@ -3298,18 +3800,25 @@ namespace STQC
 			const std::uint64_t pct      = vram.localPct;
 			const std::uint64_t sharedMB = vram.nonLocalUsageMB;
 
-			// Proportional DXGI margins: preserve proven 8 GB floors (256 / 450 / 768 MB) while
+			// Proportional DXGI margins: preserve proven 8 GB floors (256 / 384 / 768 MB) while
 			// scaling cleanly on 16-20 GB GPUs (~460 / 920 / 1480 MB on 16 GB) so 4K menu spikes
 			// never oscillate in a 95-99% panic loop.
+			// When nvSTFix v0.4.6+ is actively clamping DXGI Budget to physical free VRAM,
+			// budgetMB ALREADY sits `physicalReserveMiB` (~600 MiB) below the physical VRAM wall
+			// and native TextureStreamer State 3 already trims above `budgetMB - 128 MB`.
+			// Fire Watchdog panic ONLY as a true last-resort brake when usage genuinely overshoots
+			// the pre-clamped budget by >= 256 MB (or heavy WDDM shared spill), so Watchdog never
+			// hijacks manual STQC presets or crushes textures during healthy physical headroom.
+			const bool          nvstClamp              = g_nvstfixPhysicalClampActive.load(std::memory_order_acquire);
 			const std::uint64_t panicMarginMB          = std::max<std::uint64_t>(256ULL, budgetMB / 32ULL);
 			const std::uint64_t safeRecoveryMarginMB   = std::max<std::uint64_t>(384ULL, budgetMB / 16ULL);
 			const std::uint64_t plentyRecoveryMarginMB = std::max<std::uint64_t>(768ULL, budgetMB / 10ULL);
 
-			// Trigger relief when LOCAL is within panicMarginMB of DXGI budget OR when WDDM spills
-			// >=1024 MB into NON_LOCAL (Shared System RAM) while LOCAL is >=75% of budget.
-			const bool overCliff =
-				(usageMB + panicMarginMB >= budgetMB) ||
-				(sharedMB >= 1024ULL && pct >= 75ULL);
+			// Trigger relief when LOCAL breaches the danger cliff OR when WDDM spills
+			// >=1024 MB into NON_LOCAL (Shared System RAM) under high LOCAL utilization.
+			const bool overCliff = nvstClamp
+			                           ? ((usageMB >= budgetMB + 256ULL) || (sharedMB >= 1024ULL && pct >= 90ULL))
+			                           : ((usageMB + panicMarginMB >= budgetMB) || (sharedMB >= 1024ULL && pct >= 75ULL));
 
 			const auto engSnap  = ReadEngineBudgetSnapshot();
 			const auto engState = engSnap.valid ? engSnap.budgetState : static_cast<std::uint8_t>(1);
@@ -3324,9 +3833,9 @@ namespace STQC
 				RestoreWatchdogIgnoreBudgetIfNeeded();
 				g_overCliffPolls     = 0;
 				g_underRecoveryPolls = 0;
-				g_vramHighPressure.store(pct >= 90ULL, std::memory_order_release);
+				g_vramHighPressure.store(nvstClamp ? (usageMB >= budgetMB) : (pct >= 90ULL), std::memory_order_release);
 				const bool          in3DPreview   = g_is3DPreviewMenuOpen.load(std::memory_order_acquire);
-				const std::uint64_t yieldEnterPct = in3DPreview ? 85ULL : 93ULL;
+				const std::uint64_t yieldEnterPct = nvstClamp ? (in3DPreview ? 96ULL : 102ULL) : (in3DPreview ? 85ULL : 93ULL);
 				const bool          nowYielding   = (pct >= yieldEnterPct);
 				g_menuDecayYielding.store(nowYielding, std::memory_order_release);
 				const bool purgeActive = g_purgeActive.load(std::memory_order_acquire);
@@ -3337,6 +3846,7 @@ namespace STQC
 				}
 				RefreshDecayGateLocked();
 				UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, 0, purgeActive);
+				UpdateMeshVramGuard(now, usageMB, budgetMB, pct, engState, 0, purgeActive);
 				PollCameraState(pct, engState, 0, purgeActive);
 				return;
 			}
@@ -3385,8 +3895,12 @@ namespace STQC
 				if (boost > 0) {
 					const auto holdMs     = static_cast<std::uint64_t>(g_vramWatchdogHoldMs.load(std::memory_order_relaxed));
 					const bool heldEnough = (now - g_lastStepMs) >= holdMs;
-					const bool plentyFree = (usageMB + plentyRecoveryMarginMB <= budgetMB);
-					const bool safeFree   = (usageMB + safeRecoveryMarginMB <= budgetMB);
+					const bool plentyFree = nvstClamp
+					                            ? (usageMB + 64ULL <= budgetMB)
+					                            : (usageMB + plentyRecoveryMarginMB <= budgetMB);
+					const bool safeFree   = nvstClamp
+					                            ? (usageMB <= budgetMB + 64ULL)
+					                            : (usageMB + safeRecoveryMarginMB <= budgetMB);
 
 					if (heldEnough && plentyFree) {
 						g_panicBoost.store(0, std::memory_order_relaxed);
@@ -3424,16 +3938,15 @@ namespace STQC
 			}
 
 			const auto currentBoost = g_panicBoost.load(std::memory_order_relaxed);
-			const bool highPressure = (pct >= 90ULL) || (currentBoost > 0);
+			const bool highPressure = (nvstClamp ? (usageMB >= budgetMB) : (pct >= 90ULL)) || (currentBoost > 0);
 			g_vramHighPressure.store(highPressure, std::memory_order_release);
 
-			// v3.0.5NV: Yield surgical MenuDecayFix earlier (85% enter / 78% for >=2 polls resume)
-			// while heavy 3D-preview menus (Inventory/Data/Container/Barter/ShipBuilder/Chargen) are
-			// open so 3D previews never oscillate lock/unlock every 250 ms while scrolling items;
-			// keep 93%/90% for lightweight Pause/Map menus so world textures stay sharp when pausing.
+			// v3.0.5NV: Yield surgical MenuDecayFix earlier while heavy 3D-preview menus are open
+			// so 3D previews never oscillate lock/unlock; under nvSTFix physical clamp, budgetMB is
+			// already ~600 MB below physical full, so raise yield thresholds accordingly (96%/102%).
 			const bool          in3DPreview    = g_is3DPreviewMenuOpen.load(std::memory_order_acquire);
-			const std::uint64_t yieldEnterPct  = in3DPreview ? 85ULL : 93ULL;
-			const std::uint64_t yieldResumePct = in3DPreview ? 78ULL : 90ULL;
+			const std::uint64_t yieldEnterPct  = nvstClamp ? (in3DPreview ? 96ULL : 102ULL) : (in3DPreview ? 85ULL : 93ULL);
+			const std::uint64_t yieldResumePct = nvstClamp ? (in3DPreview ? 90ULL : 98ULL)  : (in3DPreview ? 78ULL : 90ULL);
 			const bool          wasYielding    = g_menuDecayYielding.load(std::memory_order_relaxed);
 			bool                nowYielding    = wasYielding;
 			if (!wasYielding) {
@@ -3483,6 +3996,7 @@ namespace STQC
 			}
 			RefreshDecayGateLocked();
 			UpdateWarmOffscreenCache(now, usageMB, budgetMB, pct, engState, currentBoost, purgeActive);
+			UpdateMeshVramGuard(now, usageMB, budgetMB, pct, engState, currentBoost, purgeActive);
 			PollCameraState(pct, engState, currentBoost, purgeActive);
 		}
 
@@ -4211,6 +4725,9 @@ namespace STQC
 				}
 			}
 
+			const std::uint32_t tickMs32 = static_cast<std::uint32_t>(tickNow);
+			g_smoothTickMs.store(tickMs32 ? tickMs32 : 1u, std::memory_order_relaxed);
+
 			std::shared_lock gate{ g_streamerGate, std::try_to_lock };
 			if (gate.owns_lock()) {
 				HealCorruptPendingEvictFast(tickNow);
@@ -4867,6 +5384,49 @@ namespace STQC
 			REX::INFO("STQC: Installed v2.0 surgical MenuDecayFix hook on SortLODs texture callback (0x{:X} -> stub 0x{:X}, {} bytes).",
 				addrPatch, pStub, stub.bytes.size());
 			return true;
+		}
+
+		bool BindSafeMeshVramGuard(std::uintptr_t a_base)
+		{
+			// Verify exact 41-byte store sequence writing M[0..3] (0x145E76548..0x145E76554) in 0x14291E290.
+			static constexpr std::uint8_t kExpMeshStore[] = {
+				0xC5, 0xFA, 0x11, 0x05, 0x80, 0x82, 0x55, 0x03,  // vmovss [0x145E76548], xmm0 (M[0])
+				0xC5, 0xE2, 0x59, 0x05, 0x48, 0xBB, 0x68, 0x03,  // vmulss xmm0, xmm3, [0x145FA9E18]
+				0xC5, 0xFA, 0x11, 0x05, 0x7C, 0x82, 0x55, 0x03,  // vmovss [0x145E76554], xmm0 (M[3])
+				0xC5, 0xFA, 0x11, 0x15, 0x6C, 0x82, 0x55, 0x03,  // vmovss [0x145E7654C], xmm2 (M[1])
+				0xC5, 0xFA, 0x11, 0x0D, 0x68, 0x82, 0x55, 0x03,  // vmovss [0x145E76550], xmm1 (M[2])
+				0xC3                                             // ret
+			};
+			// Verify exact 15-byte Mesh SlotTable load in DegradeMeshes (0x142A4966C).
+			static constexpr std::uint8_t kExpMeshTable[] = {
+				0x48, 0x8B, 0x1D, 0x7D, 0x16, 0x7B, 0x03,        // mov rbx, qword ptr [0x1461FACF0]
+				0x48, 0x89, 0x5C, 0x24, 0x28,                    // mov qword ptr [rsp+28h], rbx
+				0x45, 0x33, 0xE4                                 // xor r12d, r12d
+			};
+
+			bool boundThresholds = false;
+			if (VerifyBytes(a_base + kRvaMeshThresholdsStore, kExpMeshStore)) {
+				g_meshLodThresholdsPtr = reinterpret_cast<volatile float*>(a_base + kRvaMeshThresholds);
+				boundThresholds        = true;
+			} else {
+				REX::WARN("STQC: Starfield.exe signature mismatch for SafeMeshVramGuard thresholds — skipping.");
+			}
+
+			bool boundTable = false;
+			if (VerifyBytes(a_base + kRvaDegradeMeshesTable, kExpMeshTable)) {
+				g_meshSlotTablePtr = reinterpret_cast<const std::uint8_t* const*>(a_base + kRvaMeshSlotTable);
+				boundTable         = true;
+			}
+
+			if (boundThresholds || boundTable) {
+				REX::INFO(
+					"STQC: Bound v3.3.4 SafeMeshVramGuard (thresholds @ 0x{:X} [{}], meshSlotTable @ 0x{:X} [{}]).",
+					a_base + kRvaMeshThresholds,
+					boundThresholds,
+					a_base + kRvaMeshSlotTable,
+					boundTable);
+			}
+			return boundThresholds;
 		}
 
 		bool BindPendingEvictGuard(std::uintptr_t a_base)
@@ -5790,6 +6350,7 @@ namespace STQC
 		const bool decayOk = InstallMenuDecayFixHook(base);
 		const bool menuOk  = InstallMenuLagFixHook(base);
 		(void)BindPendingEvictGuard(base);
+		(void)BindSafeMeshVramGuard(base);
 		(void)InstallDxgiBudgetSyncHook(base);
 		(void)BindDisplaySettingCallback(base);
 		(void)BindRebuildAnisoSamplers(base);
@@ -5813,6 +6374,7 @@ namespace STQC
 				FinishEarlyBindings();
 			}
 		}
+		(void)RefreshNvSTFixInteropImpl(true);
 		EnsureDxgiAdapter();
 		(void)RefreshDlssRuntimeInfoImpl(true);
 	}
@@ -5826,6 +6388,17 @@ namespace STQC
 	{
 		std::scoped_lock lock{ g_dlssInfoMutex };
 		return g_cachedDlssInfo;
+	}
+
+	NvSTFixRuntimeInfo EngineHooks::RefreshNvSTFixInterop(bool a_logDetails) noexcept
+	{
+		return RefreshNvSTFixInteropImpl(a_logDetails);
+	}
+
+	NvSTFixRuntimeInfo EngineHooks::GetCachedNvSTFixInterop() noexcept
+	{
+		std::scoped_lock lock{ g_nvstfixInfoMutex };
+		return g_cachedNvSTFixInfo;
 	}
 
 	void EngineHooks::RegisterMenuSink()
@@ -5873,7 +6446,8 @@ namespace STQC
 		bool         a_protectSignageOnVeryLow,
 		bool         a_allowWarmOffscreenCache,
 		std::int32_t a_largeTextureMode,
-		bool         a_protectHeroTextures) noexcept
+		bool         a_protectHeroTextures,
+		bool         a_smartCapPbrAux) noexcept
 	{
 		if (a_largeTextureMode != 0 && (!g_smartCapHooksInstalled.load(std::memory_order_acquire) || !AreDegradeHooksActive())) {
 			REX::WARN("STQC: 4K+ override unavailable without texture metadata and mip hooks.");
@@ -5886,6 +6460,7 @@ namespace STQC
 		g_capTier.store(std::clamp(a_capTier, -1, 2), std::memory_order_relaxed);
 		g_userDegradeOffset.store(std::clamp(a_fallbackOffset, -3, 6), std::memory_order_relaxed);
 		g_smartCapEnabled.store(a_smartCapEnabled, std::memory_order_relaxed);
+		g_smartCapPbrAux.store(a_smartCapPbrAux, std::memory_order_relaxed);
 		g_protectSignageOnVeryLow.store(a_protectSignageOnVeryLow, std::memory_order_relaxed);
 		g_protectHeroTextures.store(a_protectHeroTextures, std::memory_order_relaxed);
 		g_warmOffscreenRequested.store(a_allowWarmOffscreenCache, std::memory_order_relaxed);
@@ -5951,19 +6526,33 @@ namespace STQC
 		}
 	}
 
+	void EngineHooks::SetMeshVramGuardConfig(bool a_active, bool a_debugLog) noexcept
+	{
+		std::scoped_lock lock{ g_meshGuardMutex };
+		g_meshGuardRequested.store(a_active, std::memory_order_release);
+		g_meshGuardDebugLog.store(a_debugLog, std::memory_order_release);
+		if (!a_active && g_meshBaseCaptured && g_meshGuardAppliedTier.load(std::memory_order_relaxed) != 0) {
+			ApplyMeshThresholdTierLocked(0, "config-off");
+		}
+	}
+
 	void EngineHooks::SetCameraReachConfig(
 		bool                        a_enabled,
 		float                       a_firstPersonScale,
 		float                       a_thirdPersonScale,
 		const std::array<float, 4>& a_baseScreenSize,
 		const std::array<float, 4>& a_baseLodDist,
-		bool                        a_debugLog) noexcept
+		bool                        a_debugLog,
+		float                       a_baseReachScale,
+		bool                        a_smoothTransitions) noexcept
 	{
 		std::scoped_lock lock{ g_cameraReachMutex };
 		g_cameraAwareEnabled.store(a_enabled, std::memory_order_release);
+		g_smoothTransitionsEnabled.store(a_smoothTransitions, std::memory_order_release);
 		g_cameraDebugLog.store(a_debugLog, std::memory_order_relaxed);
 		g_firstPersonReachScale   = std::clamp(a_firstPersonScale, 0.35f, 2.00f);
 		g_thirdPersonReachScale   = std::clamp(a_thirdPersonScale, 0.35f, 2.00f);
+		g_cameraBaseReachScale    = std::clamp(a_baseReachScale, 0.35f, 2.00f);
 		g_cameraBaseScreenSize    = a_baseScreenSize;
 		g_cameraBaseLodDist       = a_baseLodDist;
 		g_cameraBaseCurvesValid   = true;
@@ -5996,6 +6585,11 @@ namespace STQC
 		MEMORYSTATUSEX ms{};
 		ms.dwLength = sizeof(ms);
 		return GlobalMemoryStatusEx(&ms) ? (ms.ullTotalPhys / (1024ULL * 1024ULL)) : 0ULL;
+	}
+
+	std::uint64_t EngineHooks::GetDedicatedVramMB() noexcept
+	{
+		return g_dedicatedVramMB.load(std::memory_order_acquire);
 	}
 
 	void EngineHooks::SetPurgeConfig(std::int32_t a_vkCode, bool a_autoOnLockup, std::int32_t a_dlssStrategy) noexcept
@@ -6049,6 +6643,7 @@ namespace STQC
 		std::uint32_t       protectedCount = 0;
 		std::uint32_t       heroCount      = 0;
 		std::uint32_t       apparelCount   = 0;
+		std::uint32_t       pbrAuxCount    = 0;
 
 		for (std::uint32_t i = 0; i < limit; ++i) {
 			const std::uint32_t packed = g_texCapTable[i].load(std::memory_order_relaxed);
@@ -6069,6 +6664,9 @@ namespace STQC
 			if ((packed & kEntryThirdPersonHeroBit) != 0) {
 				++apparelCount;
 			}
+			if ((packed & kEntryPbrAuxBit) != 0) {
+				++pbrAuxCount;
+			}
 			if ((packed & kEntryProtectedBit) != 0) {
 				++protectedCount;
 				if (cd < 7u) {
@@ -6086,6 +6684,8 @@ namespace STQC
 		                                     g_runtimeHeroIndexed.load(std::memory_order_relaxed);
 		const std::uint32_t apparelIndexed = g_scanApparelIndexed.load(std::memory_order_relaxed) +
 		                                     g_runtimeApparelIndexed.load(std::memory_order_relaxed);
+		const std::uint32_t pbrAuxIndexed  = g_scanPbrAuxIndexed.load(std::memory_order_relaxed) +
+		                                     g_runtimePbrAuxIndexed.load(std::memory_order_relaxed);
 		const char*         camLabel       =
 			!g_cameraAwareEnabled.load(std::memory_order_relaxed) ? "Off" :
 			g_cameraProbeDisabled.load(std::memory_order_relaxed) ? "Unavail" :
@@ -6113,10 +6713,14 @@ namespace STQC
 
 		const auto staleFixes = static_cast<std::uint64_t>(
 			_InterlockedCompareExchange64(reinterpret_cast<volatile long long*>(&g_checkBudgetStaleFixes), 0, 0));
-		const char* gmPrioLabel = g_lastAppliedGmDemote.load(std::memory_order_relaxed) ? "LOW" : "NORM";
+		const char* gmPrioLabel =
+			g_nvstfixDemoteTexActive.load(std::memory_order_relaxed) ? "nvSTFix" :
+			(g_lastAppliedGmDemote.load(std::memory_order_relaxed) ? "LOW" : "NORM");
+		const auto meshSnap      = ReadMeshLodStatsSEH(g_meshSlotTablePtr);
+		const auto meshGuardTier = g_meshGuardAppliedTier.load(std::memory_order_relaxed);
 
 		REX::INFO(
-			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) hero={}/{} apparel3P={}/{} (hits={}) | cam={}({:.2f}x) | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | RAM ws={}MB priv={}MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebal=(blk={},clamp={}) | slSyncFree={} | dxgiSync=(b={},u={}) staleFix={} gmPrio={}({})",
+			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) hero={}/{} apparel3P={}/{} (hits={}) pbrAux={}/{} (hits={}) | cam={}({:.2f}x) smoothHold={} | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] meshDeg=[{},{},{},{}](n={}) meshGuard=T{} | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | RAM ws={}MB priv={}MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebal=(blk={},clamp={}) | slSyncFree={} | dxgiSync=(b={},u={}) staleFix={} gmPrio={}({})",
 			Version::DISPLAY,
 			a_reason,
 			total,
@@ -6134,8 +6738,12 @@ namespace STQC
 			apparelCount,
 			apparelIndexed,
 			g_heroPromotedHits.load(std::memory_order_relaxed),
+			pbrAuxCount,
+			pbrAuxIndexed,
+			g_pbrAuxCappedHits.load(std::memory_order_relaxed),
 			camLabel,
 			camScale,
+			g_smoothHysteresisHits.load(std::memory_order_relaxed),
 			worldDeg[0],
 			worldDeg[1],
 			worldDeg[2],
@@ -6144,6 +6752,12 @@ namespace STQC
 			signDeg[1],
 			signDeg[2],
 			signDeg[3],
+			meshSnap.deg[0],
+			meshSnap.deg[1],
+			meshSnap.deg[2],
+			meshSnap.deg[3],
+			meshSnap.multiLod,
+			meshGuardTier,
 			tierName,
 			warmLabel,
 			vram.localUsageMB,

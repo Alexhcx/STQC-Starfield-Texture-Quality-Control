@@ -297,13 +297,12 @@ namespace STQC
 				break;
 			}
 			if (reachScale > 0.0f) {
-				constexpr std::array<float, 4> kBaseScreen{ 0.10f, 0.05f, 0.025f, 0.0125f };
-				constexpr std::array<float, 4> kBaseDist{ 12.5f, 25.0f, 50.0f, 100.0f };
 				p.distanceReachScale = reachScale;
-				for (std::size_t i = 0; i < 4; ++i) {
-					p.degradeScreenSize[i]  = std::clamp(kBaseScreen[i] / reachScale, 0.004f, 0.80f);
-					p.lodDegradeDistance[i] = std::clamp(kBaseDist[i] * reachScale, 2.0f, 400.0f);
-				}
+				ComputeDistanceReachCurve(
+					reachScale,
+					a_settings.smoothDistanceTransitions,
+					p.degradeScreenSize,
+					p.lodDegradeDistance);
 			} else {
 				// Auto: reflect effective reach (Ultra/HighVRAM expands screenSize 2x)
 				p.distanceReachScale = (p.degradeScreenSize[0] <= 0.06f) ? 2.0f : 1.0f;
@@ -323,6 +322,10 @@ namespace STQC
 		} else {
 			p.textureProcessTimeMs = 2.0f;
 		}
+		// Keep step-in close-up upgrades responsive on Near presets (< 1.0x) with Smooth Transitions.
+		if (a_settings.smoothDistanceTransitions && p.distanceReachScale < 1.0f) {
+			p.textureProcessTimeMs = std::max(p.textureProcessTimeMs, 2.5f);
+		}
 
 		// v3.2.1: Keep bDynamicResidency:Textures at vanilla false by default because Bethesda's
 		// disabled loose-DDS dynamic residency path (0x142A09010 / 0x142A09400) can crash on save
@@ -339,6 +342,7 @@ namespace STQC
 			p.minimumTextureGpuSizeBytes = 65536u;   // 64 KB floor (~256px) for 4-8 GB Conservative/Safe
 		}
 		const std::int32_t ddsCacheMode = std::clamp(a_settings.looseDdsStagingCache, 0, 2);
+		const bool         tightVram    = p.minimumFreeBudgetMB >= 768u;
 		if (ddsCacheMode == 1) {
 			p.cacheStagingBuffer = false;
 		} else if (ddsCacheMode == 2) {
@@ -347,8 +351,29 @@ namespace STQC
 			// Auto: free CPU staging buffers after upload on 4-8 GB VRAM policies or <24 GB RAM
 			// (saves GBs of Private RAM for heavy loose .dds modlists; reloads cleanly from SSD).
 			const bool hasAbundantRam = EngineHooks::GetTotalSystemRamMB() >= 24576ULL;
-			const bool tightVram      = p.minimumFreeBudgetMB >= 768u;
 			p.cacheStagingBuffer      = hasAbundantRam && !tightVram;
+		}
+
+		// v3.3.1-streamline: Native interop with nvSTFix v0.4.6+.
+		// When nvSTFix actively clamps Starfield's DXGI Local Budget to physical free VRAM
+		// (already subtracting OS/DWM overhead + physical reserve, e.g. 850 MiB), Starfield's
+		// TextureStreamer sees a physical-safe ceiling directly. Stacking STQC's unclamped DXGI
+		// margins (768/1280 MiB) on top would double-subtract ~2 GB and pin engState=3 (OVER_BUDGET),
+		// crushing textures to 512px/256px regardless of manual quality presets. Tighten margins to
+		// physical-clamped values (128/192 MiB, or 256/384 MiB on Conservative/Very Low) AFTER
+		// computing minimumTextureGpuSizeBytes and cacheStagingBuffer above.
+		const auto nvst = EngineHooks::GetCachedNvSTFixInterop();
+		if (nvst.physicalClampActive && !p.ignoreGPUBudget) {
+			const bool conservativePolicy =
+				(a_settings.vramPolicy == 1) ||
+				(a_settings.vramPolicy == 0 && a_settings.textureQuality == 1);
+			if (conservativePolicy) {
+				p.minimumFreeBudgetMB    = std::min<std::uint32_t>(p.minimumFreeBudgetMB, 256u);
+				p.underBudgetThresholdMB = std::min<std::uint32_t>(p.underBudgetThresholdMB, 384u);
+			} else {
+				p.minimumFreeBudgetMB    = std::min<std::uint32_t>(p.minimumFreeBudgetMB, 128u);
+				p.underBudgetThresholdMB = std::min<std::uint32_t>(p.underBudgetThresholdMB, 192u);
+			}
 		}
 
 		// v3.2 P2: Texture Clarity & Filtering
@@ -394,6 +419,8 @@ namespace STQC
 				1.0f,
 				{ 0.10f, 0.05f, 0.025f, 0.0125f },
 				{ 12.5f, 25.0f, 50.0f, 100.0f },
+				false,
+				1.0f,
 				false);
 			EngineHooks::RestoreMemoryPosturingIfNeeded();
 			EngineHooks::SetKeepUpscalerInMenusMode(0);
@@ -409,8 +436,9 @@ namespace STQC
 			return false;
 		}
 
-		const auto p   = ResolveProfile(a_settings);
-		const bool dbg = a_settings.debugLog;
+		const auto nvstInfo = EngineHooks::RefreshNvSTFixInterop(false);
+		const auto p        = ResolveProfile(a_settings);
+		const bool dbg      = a_settings.debugLog;
 
 		// v3.1.1: Passive Upscaler/FG check + Universal Auto KeepUpscalerInMenus
 		// Read upscaler info before writing MipBias so Upscaler-Aware MipBias can clamp extreme
@@ -500,6 +528,10 @@ namespace STQC
 			!p.ignoreGPUBudget &&
 			a_settings.textureQuality >= 4 &&
 			(a_settings.vramPolicy == 4 || (a_settings.vramPolicy == 0 && a_settings.textureQuality == 5));
+		const bool enablePbrAuxSmartCap =
+			a_settings.smartCapPbrAuxMaps &&
+			a_settings.enableSmartPixelCap &&
+			a_settings.textureQuality != 0;
 		EngineHooks::SetDegradeMode(
 			p.smartCapTier,
 			p.degradeOffset,
@@ -507,7 +539,8 @@ namespace STQC
 			a_settings.protectSignageOnVeryLow,
 			allowWarmOffscreenCache,
 			a_settings.largeTextureOverride,
-			a_settings.protectHeroTextures);
+			a_settings.protectHeroTextures,
+			enablePbrAuxSmartCap);
 		EngineHooks::SetMenuLagFixConfig(
 			a_settings.enableMenuLagFix,
 			static_cast<std::uint32_t>(std::clamp(a_settings.menuLagCooldownMs, 0, 5000)),
@@ -516,13 +549,25 @@ namespace STQC
 			a_settings.enableVramWatchdog,
 			static_cast<std::uint32_t>(std::clamp(a_settings.vramWatchdogHoldMs, 1000, 15000)),
 			dbg);
+		const std::uint64_t dedicatedVramMB = EngineHooks::GetDedicatedVramMB();
+		const bool enableMeshVramGuard =
+			(a_settings.meshVramGuard == 2) ||
+			(a_settings.meshVramGuard == 1 &&
+			 (a_settings.vramPolicy == 1 ||
+			  a_settings.vramPolicy == 2 ||
+			  (a_settings.vramPolicy == 0 &&
+			   ((dedicatedVramMB > 0 && dedicatedVramMB <= 8704ULL) ||
+			    (a_settings.textureQuality >= 1 && a_settings.textureQuality <= 3)))));
+		EngineHooks::SetMeshVramGuardConfig(enableMeshVramGuard, dbg);
 		EngineHooks::SetCameraReachConfig(
 			a_settings.cameraAwareTextures && EngineHooks::AreDegradeHooksActive(),
 			a_settings.firstPersonReachScale,
 			a_settings.thirdPersonReachScale,
 			p.degradeScreenSize,
 			p.lodDegradeDistance,
-			dbg);
+			dbg,
+			p.distanceReachScale,
+			a_settings.smoothDistanceTransitions && EngineHooks::AreDegradeHooksActive());
 		EngineHooks::SetPurgeConfig(
 			a_settings.purgeHotkeyVK,
 			a_settings.autoPurgeOnLockup,
@@ -538,14 +583,23 @@ namespace STQC
 			(keepUpscalerMode == 2) ? (upscalerKeptInMenus ? "auto:ON" : "auto:standby") :
 			(keepUpscalerMode == 1) ? "always:ON" : "off";
 
+		const char* nvstTag =
+			nvstInfo.physicalClampActive ? " | nvSTFix=interop(clamp=ON)" :
+			nvstInfo.interopAvailable    ? " | nvSTFix=interop(clamp=OFF)" :
+			nvstInfo.detected            ? " | nvSTFix=legacy" : "";
+
 		REX::INFO(
-			"STQC: Applied [{}] ({}) -> {}/{} settings | smartCap={} (tier={}, signage1K={}, heroProt={}, camAware={}(1P={:.2f}x,3P={:.2f}x), fallbackOff={:+d}, warmCache={}, hooks={}), keepUpscalerInMenus={} (upscaler={}[{}], dlss={}.{}.{}, ovr={}, fg={}), purgeDlssStrat={}, menuFix={}({}ms), watchdog={}({}ms), defDeg={}, reach={:.2f}x screenSize=[{:.4f}, {:.4f}, {:.4f}, {:.4f}], lodDist=[{:.1f}, {:.1f}, {:.1f}, {:.1f}], speed=+{}/-{} MB (procTime={:.1f}ms), ignoreBudget={}, free/under={}/{} MB (upgTarget={:.2f}), ddsRes=(dyn={},minGpu={}KB,cache={}), af={:.0f}x(rebuilt={},layered={}), mipBias={:+.2f}{}",
+			"STQC: Applied [{}] ({}) -> {}/{} settings | smartCap={} (tier={}, pbrAux={}, meshGuard={}({}), smoothDist={}, signage1K={}, heroProt={}, camAware={}(1P={:.2f}x,3P={:.2f}x), fallbackOff={:+d}, warmCache={}, hooks={}), keepUpscalerInMenus={} (upscaler={}[{}], dlss={}.{}.{}, ovr={}, fg={}), purgeDlssStrat={}, menuFix={}({}ms), watchdog={}({}ms), defDeg={}, reach={:.2f}x screenSize=[{:.4f}, {:.4f}, {:.4f}, {:.4f}], lodDist=[{:.1f}, {:.1f}, {:.1f}, {:.1f}], speed=+{}/-{} MB (procTime={:.1f}ms), ignoreBudget={}, free/under={}/{} MB (upgTarget={:.2f}), ddsRes=(dyn={},minGpu={}KB,cache={}), af={:.0f}x(rebuilt={},layered={}), mipBias={:+.2f}{}{}",
 			p.presetName,
 			a_reason,
 			ok,
 			total,
 			EngineHooks::AreSmartCapHooksActive(),
 			p.smartCapTier,
+			enablePbrAuxSmartCap,
+			enableMeshVramGuard,
+			a_settings.meshVramGuard,
+			a_settings.smoothDistanceTransitions,
 			a_settings.protectSignageOnVeryLow,
 			a_settings.protectHeroTextures,
 			a_settings.cameraAwareTextures,
@@ -591,7 +645,8 @@ namespace STQC
 			anisoRebuilt,
 			p.forceLayeredAnisotropic,
 			effectiveMipBias,
-			mipBiasClamped ? "[upscaler-clamped]" : "");
+			mipBiasClamped ? "[upscaler-clamped]" : "",
+			nvstTag);
 
 		if (dbg && EngineHooks::AreSmartCapHooksActive()) {
 			EngineHooks::LogSmartCapStats(a_reason);

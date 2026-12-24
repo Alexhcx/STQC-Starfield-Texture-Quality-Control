@@ -1,5 +1,21 @@
 # STQC — Changelog
 
+## v3.3.6
+
+### VRAM Conservation, Close-Up-Safe Mesh Guard, Smooth Distance Reach & nvSTFix Interop
+
+- **Safe Close-Up-Protected Mesh VRAM Guard (`iMeshVramGuard = 1`):**
+  - Dynamically tightens Starfield's distant/mid-far mesh streaming thresholds (`M[1..3]` at `0x145E76548..0x145E76554`) in lockstep with GPU cross-fade rings (`fMeshLODScreenSize0..3:LOD`, preserving the native `0.75x` pre-stream ratio) so distant geometry frees **~800–1,000 MB of `gm` VRAM** while close-up stairs, walls, trees, and NPCs stay 100% vanilla (`LOD 0`) with smooth native dithered cross-fading and `bNoMeshesUpgradeLimits = true` intact.
+  - Configurable via `iMeshVramGuard` in `STQC.ini` (`0 = Off`, `1 = Auto` active on `<= 8 GB` GPUs or Conservative/Safe/Low-Med presets [Default], `2 = Always On`), plus live `meshDeg=[L0,L1,L2,L3]` telemetry in `STQC.log`.
+- **Asymmetric PBR Auxiliary SmartCap (`bSmartCapPbrAuxMaps = 1`):**
+  - Classifies low-frequency PBR lighting/mask maps (`_rough`, `_metal`, `_ao`, `_gloss`, `_spec`, `_cavity`, `_translucency`, `_subsurface`/`_sss`, `_coat`) into a free bit of `g_texCapTable` (zero extra RAM) and caps non-Hero/non-Signage auxiliary maps by `+1` extra mip, saving texture VRAM while keeping albedo, normal maps, signage, and Hero assets razor-sharp.
+- **Smooth Distance Reach Transitions (`bSmoothDistanceTransitions = 1`):**
+  - Uses a non-linear progressive ring curve on Near presets (`0.35x`, `0.50x`, `0.65x`) so Ring 0 (`Mip 0`, ~75% of texture VRAM) stays tight while Rings 1–3 stage cleanly 1 mip at a time (`0.35x`: `4.4 / 11.0 / 27.8 / 69.2 m`; `0.50x`: `6.2 / 14.6 / 33.9 / 78.5 m`; `0.65x`: `8.1 / 17.9 / 39.3 / 86.0 m`).
+  - Adds lock-free 1.2 s on-screen downgrade hysteresis & 1-mip step-down (`smoothHold` telemetry) while VRAM is healthy, eliminating boundary shimmer without delaying off-screen eviction, Watchdog relief, or menu preset downgrades.
+- **Native `nvSTFix.dll` v0.4.6+ C-ABI Interop & Panic Shielding:**
+  - Automatically coordinates physical-clamped streaming margins (`128/192 MiB`, `256/384 MiB` Conservative/Very Low), Watchdog/MenuDecay/Camera thresholds, and WDDM texture residency handoff when `nvSTFix` is installed.
+  - Shields protected Signage and Hero textures from Watchdog panic crush (`0` extra mips in Stage 1, max `+1` in Stage 2).
+
 ## v3.3.0
 
 ### Camera-Aware 1st-Person vs 3rd-Person Texture Control & Distance Reach

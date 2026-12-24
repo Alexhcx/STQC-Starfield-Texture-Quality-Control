@@ -20,8 +20,34 @@
 
 #include "Config.h"
 
+#include <cmath>
+
 namespace STQC
 {
+	// Shared Distance Reach curve helper used by both TextureController::ResolveProfile()
+	// and EngineHooks::ApplyCameraReachScaleLocked().
+	// When a_smooth is true and a_reachScale < 1.0x, keeps Ring 0 (Mip 0, ~75% of texture
+	// VRAM) at exact target reach while widening Rings 1-3 via progressive exponents so
+	// approaching objects step cleanly 1 mip at a time instead of jumping 3-4 mips up close.
+	inline void ComputeDistanceReachCurve(
+		float                 a_reachScale,
+		bool                  a_smooth,
+		std::array<float, 4>& a_outScreen,
+		std::array<float, 4>& a_outDist) noexcept
+	{
+		constexpr std::array<float, 4> kBaseScreen{ 0.10f, 0.05f, 0.025f, 0.0125f };
+		constexpr std::array<float, 4> kBaseDist{ 12.5f, 25.0f, 50.0f, 100.0f };
+		constexpr std::array<float, 4> kNearWeights{ 1.00f, 0.78f, 0.56f, 0.35f };
+		const float                    reach = std::clamp(a_reachScale, 0.35f, 3.00f);
+		for (std::size_t i = 0; i < 4; ++i) {
+			const float ringScale = (a_smooth && reach < 1.0f)
+			                            ? std::pow(reach, kNearWeights[i])
+			                            : reach;
+			a_outScreen[i] = std::clamp(kBaseScreen[i] / ringScale, 0.004f, 0.80f);
+			a_outDist[i]   = std::clamp(kBaseDist[i] * ringScale, 2.0f, 400.0f);
+		}
+	}
+
 	struct EngineTextureProfile
 	{
 		std::string_view presetName;
