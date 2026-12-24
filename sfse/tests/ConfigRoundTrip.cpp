@@ -23,7 +23,7 @@ int main()
 		file << "\xEF\xBB\xBF[General]\n"
 		        "bDebugLog=0\niMenuLagCooldownMs=010\niPurgeHotkeyVK=0x7B\n"
 		        "bProtectHeroTextures=0\nbCameraAwareTextures=1\nfFirstPersonReachScale=0.85\nfThirdPersonReachScale=1.35\niForceAnisotropic=8\niLooseDdsStagingCache=1\nbLooseDdsDynamicResidency=1\n"
-		        "[TextureQuality]\niTextureQuality=4junk\niMipBias=09\niDistanceReach=3\n";
+		        "[TextureQuality]\niTextureQuality=4junk\niMipBias=09\niDistanceReach=5\n";
 		if (!file) {
 			return 1;
 		}
@@ -39,9 +39,9 @@ int main()
 	          first.upscalerAwareMipBias && first.forceAnisotropic == 8 &&
 	          first.forceLayeredAnisotropic && first.looseDdsStagingCache == 1 && first.looseDdsDynamicResidency &&
 	          first.textureQuality == 2 && first.mipBias == 4 && first.largeTextureOverride == 1 &&
-	          first.distanceReach == 3;
+	          first.distanceReach == 5;
 
-	ok = config.UpdateFromGameplayOptions(-1, -1, -1, -1, 0, 1) && ok;
+	ok = config.UpdateFromGameplayOptions(-1, -1, -1, -1, 0, 2) && ok;
 	config.UpdateFromGameplayOptions(4, 3, 2, 1);
 	std::atomic<bool> saved{ true };
 	{
@@ -65,7 +65,7 @@ int main()
 	     last.upscalerAwareMipBias && last.forceAnisotropic == 8 &&
 	     last.forceLayeredAnisotropic && last.looseDdsStagingCache == 1 && last.looseDdsDynamicResidency &&
 	     last.textureQuality == 4 && last.streamingSpeed == 3 && last.vramPolicy == 2 && last.mipBias == 1 &&
-	     last.largeTextureOverride == 0 && last.distanceReach == 1;
+	     last.largeTextureOverride == 0 && last.distanceReach == 2;
 
 	// A read-only deployed INI must stay intact across multiple menu edits.
 	const auto revision = fs::last_write_time(ini);
@@ -77,7 +77,7 @@ int main()
 	}
 	config.Load();
 	ok = ok && config.GetSnapshot().textureQuality == 5 && config.GetSnapshot().largeTextureOverride == 0;
-	config.UpdateFromGameplayOptions(-1, -1, -1, -1, 2, 4);
+	config.UpdateFromGameplayOptions(-1, -1, -1, -1, 2, 6);
 	ok = config.Save() && ok;
 	config.UpdateFromGameplayOptions(3, 1, 4, 2);
 	ok = config.Save() && ok;
@@ -86,7 +86,7 @@ int main()
 	ok = ok && fs::exists(pending) && fs::last_write_time(ini) == revision &&
 	     restored.textureQuality == 3 && restored.streamingSpeed == 1 && restored.vramPolicy == 4 &&
 	     restored.mipBias == 2 && !restored.debugLog && restored.purgeHotkeyVK == 123 &&
-	     restored.largeTextureOverride == 2 && restored.distanceReach == 4;
+	     restored.largeTextureOverride == 2 && restored.distanceReach == 6;
 	fs::permissions(ini, writeBits, fs::perm_options::add);
 
 	// A newer manual configuration takes precedence over a stale fallback.

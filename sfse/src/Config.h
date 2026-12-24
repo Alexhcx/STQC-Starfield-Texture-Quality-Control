@@ -130,7 +130,8 @@ namespace STQC
 		// 0=apply preset, 1=exempt native 4K+ in space [default], 2=exempt native 4K+ everywhere.
 		std::int32_t largeTextureOverride{ 1 };
 
-		// v3.3 Distance / Reach Multiplier (0=Auto/Preset, 1=Near 0.65x, 2=Balanced 1.0x, 3=Far 1.5x, 4=UltraFar 2.0x)
+		// v3.3 Distance / Reach Multiplier:
+		// 0=Auto/Preset, 1=UltraNear(0.35x), 2=VeryNear(0.50x), 3=Near(0.65x), 4=Balanced(1.0x), 5=Far(1.5x), 6=UltraFar(2.0x)
 		std::int32_t distanceReach{ 0 };
 	};
 

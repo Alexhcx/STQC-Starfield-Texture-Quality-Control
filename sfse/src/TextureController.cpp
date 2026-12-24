@@ -268,21 +268,28 @@ namespace STQC
 			break;
 		}
 
-		// 3b. v3.3 Texture Distance Reach multiplier (0=Auto/Preset, 1=Near 0.65x, 2=Balanced 1.0x, 3=Far 1.5x, 4=UltraFar 2.0x)
+		// 3b. v3.3 Texture Distance Reach multiplier:
+		// 0=Auto/Preset, 1=UltraNear(0.35x), 2=VeryNear(0.50x), 3=Near(0.65x), 4=Balanced(1.0x), 5=Far(1.5x), 6=UltraFar(2.0x)
 		// Only overrides screenSize/lodDist when hooks are active so fallback no-hook curves stay intact.
 		if (hooksActive) {
 			float reachScale = 0.0f;
-			switch (std::clamp(a_settings.distanceReach, 0, 4)) {
+			switch (std::clamp(a_settings.distanceReach, 0, 6)) {
 			case 1:
-				reachScale = 0.65f;
+				reachScale = 0.35f;
 				break;
 			case 2:
-				reachScale = 1.00f;
+				reachScale = 0.50f;
 				break;
 			case 3:
-				reachScale = 1.50f;
+				reachScale = 0.65f;
 				break;
 			case 4:
+				reachScale = 1.00f;
+				break;
+			case 5:
+				reachScale = 1.50f;
+				break;
+			case 6:
 				reachScale = 2.00f;
 				break;
 			case 0:
@@ -294,8 +301,8 @@ namespace STQC
 				constexpr std::array<float, 4> kBaseDist{ 12.5f, 25.0f, 50.0f, 100.0f };
 				p.distanceReachScale = reachScale;
 				for (std::size_t i = 0; i < 4; ++i) {
-					p.degradeScreenSize[i]  = std::clamp(kBaseScreen[i] / reachScale, 0.004f, 0.50f);
-					p.lodDegradeDistance[i] = std::clamp(kBaseDist[i] * reachScale, 4.0f, 400.0f);
+					p.degradeScreenSize[i]  = std::clamp(kBaseScreen[i] / reachScale, 0.004f, 0.80f);
+					p.lodDegradeDistance[i] = std::clamp(kBaseDist[i] * reachScale, 2.0f, 400.0f);
 				}
 			} else {
 				// Auto: reflect effective reach (Ultra/HighVRAM expands screenSize 2x)

@@ -6,10 +6,12 @@
 
 - **Texture Distance Reach (`STQC: Texture Distance Reach` / `iDistanceReach = 0`):** Added a 6th localized Gameplay Option (`000806:STQC.esm`, EN + PT-BR + RU + all 10 Starfield locales) and `iDistanceReach` in `[TextureQuality]` of `STQC.ini`:
   - `0 = Auto (Preset Default)`: uses the active preset/VRAM policy curve (`1.0x` standard, `2.0x` on Ultra / High VRAM 16 GB+).
-  - `1 = Near (0.65x — Save VRAM)`: degrades mid/far background textures ~35% earlier (`8.1 / 16.2 / 32.5 / 65 m`) while keeping close-up surfaces crisp.
-  - `2 = Balanced (1.0x — Vanilla)`: exact vanilla distance & screen-size curve (`12.5 / 25 / 50 / 100 m`).
-  - `3 = Far (1.5x — Extended)`: keeps high-detail textures 50% further away (`18.8 / 37.5 / 75 / 150 m`).
-  - `4 = Ultra Far (2.0x — Max Reach)`: doubles full/mid-res reach (`25 / 50 / 100 / 200 m`).
+  - `1 = Ultra Near (0.35x — Extreme VRAM Savings)`: degrades mid/far background textures ~65% earlier (`4.4 / 8.8 / 17.5 / 35 m`) while keeping close-up surfaces sharp.
+  - `2 = Very Near (0.50x — Strong VRAM Savings)`: halves mid/far texture reach (`6.25 / 12.5 / 25 / 50 m`) for strong VRAM relief with crisp close-up detail.
+  - `3 = Near (0.65x — Save VRAM)`: degrades mid/far background textures ~35% earlier (`8.1 / 16.2 / 32.5 / 65 m`) while keeping close-up surfaces crisp.
+  - `4 = Balanced (1.0x — Vanilla)`: exact vanilla distance & screen-size curve (`12.5 / 25 / 50 / 100 m`).
+  - `5 = Far (1.5x — Extended)`: keeps high-detail textures 50% further away (`18.8 / 37.5 / 75 / 150 m`).
+  - `6 = Ultra Far (2.0x — Max Reach)`: doubles full/mid-res reach (`25 / 50 / 100 / 200 m`).
 - **Camera-Aware 1st-Person vs 3rd-Person Mode (`bCameraAwareTextures = 1`, `fFirstPersonReachScale = 1.00`, `fThirdPersonReachScale = 1.25`):**
   - Safely polls `RE::PlayerCamera` (`kFirstPerson`/`kIronSights` vs `kThirdPerson`/`kAutoVanity`/`kVehicle`/`kFlight`/`kPhotoMode`) with SEH & layout validation fallback.
   - **Dynamic Hero Protection Split (zero extra memory via free `g_texCapTable` bits):** Keeps NPC/player faces, eyes, heads, and ship cockpits protected in both views; protects **weapons** (`textures/weapons/`) in **1st-person**, and swaps dynamic Hero priority to **spacesuits, helmets, packs, and apparel** (`textures/clothes/`, `spacesuit`, `helmet`, `boostpack`, `backpack`) in **3rd-person** so your character stays razor-sharp in 3rd-person without wasting VRAM on unseen armor in 1st-person.

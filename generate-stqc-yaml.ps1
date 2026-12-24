@@ -519,15 +519,33 @@ Write-GameplayOption `
         },
         @{
             Val    = 1
-            NameEn = "NEAR — MAX VRAM SAVINGS (0.65x)"
-            NamePt = "CURTO — ECONOMIA MÁXIMA DE VRAM (0.65x)"
-            NameRu = "БЛИЗКО — МАКС. ЭКОНОМИЯ VRAM (0.65x)"
-            DescEn = "Degrades mid/far background textures ~35% earlier while keeping close-up surfaces crisp. Best for 4-8 GB GPUs."
-            DescPt = "Degrada texturas de média/longa distância ~35% mais cedo mantendo o primeiro plano nítido. Ideal para GPUs de 4-8 GB."
-            DescRu = "Снижает качество дальних текстур на ~35% раньше, сохраняя чёткость вблизи. Лучше для 4–8 ГБ VRAM."
+            NameEn = "ULTRA NEAR — EXTREME VRAM SAVINGS (0.35x)"
+            NamePt = "ULTRA CURTO — ECONOMIA EXTREMA (0.35x)"
+            NameRu = "СВЕРХБЛИЗКО — МАКС. ЭКОНОМИЯ VRAM (0.35x)"
+            DescEn = "Degrades mid/far background textures ~65% earlier (4.4 / 8.8 / 17.5 / 35 m) while keeping close-up surfaces sharp. Best for tight 4-6 GB GPUs or heavy modded cities."
+            DescPt = "Degrada texturas de média/longa distância ~65% mais cedo (4.4 / 8.8 / 17.5 / 35 m) mantendo o primeiro plano nítido. Ideal para GPUs de 4-6 GB ou cidades pesadas com mods."
+            DescRu = "Снижает качество дальних текстур на ~65% раньше (4.4 / 8.8 / 17.5 / 35 м), сохраняя чёткость вблизи. Для карт 4–6 ГБ или тяжёлых городов с модами."
         },
         @{
             Val    = 2
+            NameEn = "VERY NEAR — STRONG VRAM SAVINGS (0.50x)"
+            NamePt = "MUITO CURTO — ECONOMIA FORTE (0.50x)"
+            NameRu = "ОЧЕНЬ БЛИЗКО — СИЛЬНАЯ ЭКОНОМИЯ (0.50x)"
+            DescEn = "Halves mid/far texture distance reach (6.25 / 12.5 / 25 / 50 m) for strong VRAM savings with crisp close-up detail. Great for 6-8 GB GPUs."
+            DescPt = "Reduz pela metade o alcance de texturas distantes (6.25 / 12.5 / 25 / 50 m) com forte economia de VRAM e ótimo detalhe de perto. Ótimo para GPUs de 6-8 GB."
+            DescRu = "Вдвое уменьшает дальность текстур (6.25 / 12.5 / 25 / 50 м) для ощутимой экономии VRAM при чётких объектах вблизи. Отлично для 6–8 ГБ."
+        },
+        @{
+            Val    = 3
+            NameEn = "NEAR — VRAM SAVINGS (0.65x)"
+            NamePt = "CURTO — ECONOMIA DE VRAM (0.65x)"
+            NameRu = "БЛИЗКО — ЭКОНОМИЯ VRAM (0.65x)"
+            DescEn = "Degrades mid/far background textures ~35% earlier (8.1 / 16.2 / 32.5 / 65 m) while keeping close-up surfaces crisp. Balanced savings for 6-8 GB GPUs."
+            DescPt = "Degrada texturas de média/longa distância ~35% mais cedo (8.1 / 16.2 / 32.5 / 65 m) mantendo o primeiro plano nítido. Economia equilibrada para GPUs de 6-8 GB."
+            DescRu = "Снижает качество дальних текстур на ~35% раньше (8.1 / 16.2 / 32.5 / 65 м), сохраняя чёткость вблизи. Сбалансированная экономия для 6–8 ГБ."
+        },
+        @{
+            Val    = 4
             NameEn = "BALANCED — VANILLA (1.0x)"
             NamePt = "EQUILIBRADO — VANILLA (1.0x)"
             NameRu = "СБАЛАНСИРОВАННО — СТАНДАРТ (1.0x)"
@@ -536,7 +554,7 @@ Write-GameplayOption `
             DescRu = "Стандартная кривая дальности Starfield (12.5 / 25 / 50 / 100 м)."
         },
         @{
-            Val    = 3
+            Val    = 5
             NameEn = "FAR — EXTENDED SHARPNESS (1.5x)"
             NamePt = "LONGE — NITIDEZ ESTENDIDA (1.5x)"
             NameRu = "ДАЛЕКО — РАСШИРЕННАЯ ЧЁТКОСТЬ (1.5x)"
@@ -545,7 +563,7 @@ Write-GameplayOption `
             DescRu = "Сохраняет чёткость текстур на 50% дальше (18.8 / 37.5 / 75 / 150 м). Рекомендуется для 10–12 ГБ VRAM."
         },
         @{
-            Val    = 4
+            Val    = 6
             NameEn = "ULTRA FAR — MAX DISTANCE (2.0x)"
             NamePt = "MUITO LONGE — ALCANCE MÁXIMO (2.0x)"
             NameRu = "ОЧЕНЬ ДАЛЕКО — МАКС. ДАЛЬНОСТЬ (2.0x)"

@@ -115,7 +115,7 @@ namespace STQC
 			    ((tag == "STQC2" || tag == "STQC3") && !(in >> mode)) ||
 			    (tag == "STQC3" && !(in >> reach)) ||
 			    !(in >> end) || end != "END" || revision != IniRevision(a_ini) || mode < 0 || mode > 2 ||
-			    reach < 0 || reach > 4 ||
+			    reach < 0 || reach > 6 ||
 			    q < 0 || q > 5 || s < 0 || s > 4 || v < 0 || v > 5 || m < 0 || m > 4) {
 				REX::WARN("STQC: Ignoring stale or invalid menu options in '{}'.", PathToUtf8(path));
 				return;
@@ -294,9 +294,9 @@ namespace STQC
 					} else if (key == "bcameraawaretextures") {
 						loaded.cameraAwareTextures = ParseBool(val, loaded.cameraAwareTextures);
 					} else if (key == "ffirstpersonreachscale") {
-						loaded.firstPersonReachScale = ParseFloat(val, loaded.firstPersonReachScale, 0.50f, 2.00f);
+						loaded.firstPersonReachScale = ParseFloat(val, loaded.firstPersonReachScale, 0.35f, 2.00f);
 					} else if (key == "fthirdpersonreachscale") {
-						loaded.thirdPersonReachScale = ParseFloat(val, loaded.thirdPersonReachScale, 0.50f, 2.00f);
+						loaded.thirdPersonReachScale = ParseFloat(val, loaded.thirdPersonReachScale, 0.35f, 2.00f);
 					} else if (key == "bupscalerawaremipbias") {
 						loaded.upscalerAwareMipBias = ParseBool(val, loaded.upscalerAwareMipBias);
 					} else if (key == "iforceanisotropic") {
@@ -330,7 +330,7 @@ namespace STQC
 					} else if (key == "ilargetextureoverride") {
 						loaded.largeTextureOverride = ParseInt(val, loaded.largeTextureOverride, 0, 2);
 					} else if (key == "idistancereach") {
-						loaded.distanceReach = ParseInt(val, loaded.distanceReach, 0, 4);
+						loaded.distanceReach = ParseInt(val, loaded.distanceReach, 0, 6);
 					}
 				}
 			}
@@ -454,7 +454,7 @@ namespace STQC
 		    << "iMipBias = " << snap.mipBias << "\n"
 		    << "; Bypass preset caps and offsets for 4K+ textures (0=Off, 1=Space only, 2=Always)\n"
 		    << "iLargeTextureOverride = " << snap.largeTextureOverride << "\n"
-		    << "; Texture distance reach (0=Auto/Preset, 1=Near 0.65x, 2=Balanced 1.0x, 3=Far 1.5x, 4=UltraFar 2.0x)\n"
+		    << "; Texture distance reach (0=Auto/Preset, 1=UltraNear 0.35x, 2=VeryNear 0.50x, 3=Near 0.65x, 4=Balanced 1.0x, 5=Far 1.5x, 6=UltraFar 2.0x)\n"
 		    << "iDistanceReach = " << snap.distanceReach << "\n";
 
 		out.close();
@@ -501,7 +501,7 @@ namespace STQC
 		update(_settings.vramPolicy, a_vramPolicy, 5);
 		update(_settings.mipBias, a_mipBias, 4);
 		update(_settings.largeTextureOverride, a_largeTextureOverride, 2);
-		update(_settings.distanceReach, a_distanceReach, 4);
+		update(_settings.distanceReach, a_distanceReach, 6);
 		return changed;
 	}
 }

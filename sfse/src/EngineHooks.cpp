@@ -3068,10 +3068,10 @@ namespace STQC
 				"fLODDegradeDistance2:LOD"sv,
 				"fLODDegradeDistance3:LOD"sv
 			};
-			const float scale = std::clamp(a_effectiveScale, 0.40f, 3.00f);
+			const float scale = std::clamp(a_effectiveScale, 0.35f, 3.00f);
 			for (std::size_t i = 0; i < 4; ++i) {
-				const float effScreen = std::clamp(g_cameraBaseScreenSize[i] / scale, 0.004f, 0.50f);
-				const float effDist   = std::clamp(g_cameraBaseLodDist[i] * scale, 4.0f, 400.0f);
+				const float effScreen = std::clamp(g_cameraBaseScreenSize[i] / scale, 0.004f, 0.80f);
+				const float effDist   = std::clamp(g_cameraBaseLodDist[i] * scale, 2.0f, 400.0f);
 				(void)WriteEngineSettingHook<float>(kScreenKeys[i], effScreen);
 				(void)WriteEngineSettingHook<float>(kDistKeys[i], effDist);
 			}
@@ -5962,8 +5962,8 @@ namespace STQC
 		std::scoped_lock lock{ g_cameraReachMutex };
 		g_cameraAwareEnabled.store(a_enabled, std::memory_order_release);
 		g_cameraDebugLog.store(a_debugLog, std::memory_order_relaxed);
-		g_firstPersonReachScale   = std::clamp(a_firstPersonScale, 0.50f, 2.00f);
-		g_thirdPersonReachScale   = std::clamp(a_thirdPersonScale, 0.50f, 2.00f);
+		g_firstPersonReachScale   = std::clamp(a_firstPersonScale, 0.35f, 2.00f);
+		g_thirdPersonReachScale   = std::clamp(a_thirdPersonScale, 0.35f, 2.00f);
 		g_cameraBaseScreenSize    = a_baseScreenSize;
 		g_cameraBaseLodDist       = a_baseLodDist;
 		g_cameraBaseCurvesValid   = true;
