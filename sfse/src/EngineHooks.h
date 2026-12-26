@@ -82,10 +82,25 @@ namespace STQC
 	{
 		bool          detected{ false };
 		bool          interopAvailable{ false };
+		std::uint32_t apiVersion{ 0 };
 		bool          physicalClampActive{ false };
 		bool          residencyPrioActive{ false };
 		bool          demoteTexturesActive{ false };
 		std::uint32_t physicalReserveMiB{ 0 };
+
+		// API v2 fields (populated by nvSTFix v0.5.4+; synthesized conservatively on v1)
+		bool          shimActive{ false };
+		bool          streamline214Active{ false };
+		bool          dlssgActive{ false };
+		bool          dlssgRetainActive{ false };
+		bool          uiRecompositionActive{ false };
+		bool          nvmlTelemetryValid{ false };
+		std::uint32_t physUsedMiB{ 0 };
+		std::uint32_t physTotalMiB{ 0 };
+		std::uint32_t physFreeMiB{ 0 };
+		std::uint32_t demotedMiB{ 0 };
+		std::uint32_t effectiveBudgetMiB{ 0 };
+		std::uint32_t effectiveOtherMiB{ 0 };
 	};
 
 	class EngineHooks

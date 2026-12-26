@@ -580,13 +580,18 @@ namespace STQC
 			EngineHooks::IsMenuDecayFixActive() ? "surgical" :
 			EngineHooks::IsMenuLagFixActive()   ? "fallback-pause" : "off";
 		const char* keepMenuModeStr =
-			(keepUpscalerMode == 2) ? (upscalerKeptInMenus ? "auto:ON" : "auto:standby") :
-			(keepUpscalerMode == 1) ? "always:ON" : "off";
+			(keepUpscalerMode == 2)
+				? (upscalerKeptInMenus
+				       ? "auto:ON"
+				       : ((nvstInfo.shimActive && dlssInfo.NeedsOverrideProtection()) ? "auto:nvSTFix" : "auto:standby"))
+				: (keepUpscalerMode == 1) ? "always:ON" : "off";
 
 		const char* nvstTag =
-			nvstInfo.physicalClampActive ? " | nvSTFix=interop(clamp=ON)" :
-			nvstInfo.interopAvailable    ? " | nvSTFix=interop(clamp=OFF)" :
-			nvstInfo.detected            ? " | nvSTFix=legacy" : "";
+			nvstInfo.physicalClampActive
+				? (nvstInfo.apiVersion >= 2u ? " | nvSTFix=interop-v2(clamp=ON)" : " | nvSTFix=interop-v1(clamp=ON)")
+				: nvstInfo.interopAvailable
+				      ? (nvstInfo.apiVersion >= 2u ? " | nvSTFix=interop-v2(clamp=OFF)" : " | nvSTFix=interop-v1(clamp=OFF)")
+				      : nvstInfo.detected ? " | nvSTFix=legacy" : "";
 
 		REX::INFO(
 			"STQC: Applied [{}] ({}) -> {}/{} settings | smartCap={} (tier={}, pbrAux={}, meshGuard={}({}), smoothDist={}, signage1K={}, heroProt={}, camAware={}(1P={:.2f}x,3P={:.2f}x), fallbackOff={:+d}, warmCache={}, hooks={}), keepUpscalerInMenus={} (upscaler={}[{}], dlss={}.{}.{}, ovr={}, fg={}), purgeDlssStrat={}, menuFix={}({}ms), watchdog={}({}ms), defDeg={}, reach={:.2f}x screenSize=[{:.4f}, {:.4f}, {:.4f}, {:.4f}], lodDist=[{:.1f}, {:.1f}, {:.1f}, {:.1f}], speed=+{}/-{} MB (procTime={:.1f}ms), ignoreBudget={}, free/under={}/{} MB (upgTarget={:.2f}), ddsRes=(dyn={},minGpu={}KB,cache={}), af={:.0f}x(rebuilt={},layered={}), mipBias={:+.2f}{}{}",

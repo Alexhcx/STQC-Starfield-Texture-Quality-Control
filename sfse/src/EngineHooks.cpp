@@ -382,27 +382,33 @@ namespace STQC
 		std::atomic<bool>          g_lastAppliedGmDemote{ false };
 		std::atomic<std::uint64_t> g_gmResidencyChanges{ 0 };
 
-		// v3.0.3NV Post-Menu & Post-Purge DLSS-G Frame Generation Damper:
-		// Temporarily caps texture streaming burst (+34/-128 MB/iter) while DLSS-G re-initializes
-		// after closing PauseMenu/InventoryMenu (1.2s) or finishing a 4-stage Purge (2.0s) so
-		// 300-600 MB texture evictions never collide with DLSS-G swapchain/OF reallocation.
+		// v3.0.3NV / v3.3.7 Post-Menu & Post-Purge Frame Generation Upload Damper:
+		// Temporarily softens texture *uploads* (+34 MB/iter) while standalone FG re-initializes
+		// after closing menus (1.2s) or finishing a 4-stage Purge (2.0s).
+		// v3.3.7: NEVER throttles texture eviction (uiMinimumDecreasePerIterationScreenSize),
+		// bypassed immediately under high VRAM / OverBudget / Watchdog panic, and disabled for
+		// DLSS-G when nvSTFix is active (nvSTFix retains DLSS-G resources cleanly across menus).
 		std::atomic<std::uint64_t> g_fgDamperUntilMs{ 0 };
 		bool                       g_fgDamperActive{ false };
 		std::uint32_t              g_fgDamperOrigMaxInc{ 64 };
-		std::uint32_t              g_fgDamperOrigMinDec{ 512 };
+		std::atomic<std::uint8_t>  g_lastEngBudgetState{ 1 };
 
 		// v3.0.1NV Passive NVIDIA DLSS / Override runtime detector & Auto KeepUpscalerInMenus state
-		std::mutex                g_dlssInfoMutex;
-		DlssRuntimeInfo           g_cachedDlssInfo{};
-		std::atomic<bool>         g_dlssFgActiveCached{ false };
-		std::atomic<bool>         g_dlssInitialLogEmitted{ false };
+		std::mutex                 g_dlssInfoMutex;
+		DlssRuntimeInfo            g_cachedDlssInfo{};
+		std::atomic<bool>          g_dlssFgActiveCached{ false };
+		std::atomic<bool>          g_fsr3FgActiveCached{ false };
+		std::atomic<bool>          g_streamlineModernDetected{ false };
+		std::atomic<bool>          g_autoPurgeSuppressLogged{ false };
+		std::atomic<bool>          g_dlssInitialLogEmitted{ false };
 		std::atomic<std::uint64_t> g_lastDlssRefreshMs{ 0 };
-		std::atomic<std::int32_t> g_keepUpscalerMode{ 2 };       // 0=Off, 1=AlwaysOn, 2=Auto
+		std::atomic<std::int32_t>  g_keepUpscalerMode{ 2 };       // 0=Off, 1=AlwaysOn, 2=Auto
 		bool g_restoreMenuUpscaler{ false };  // g_vramMutex; only restore a setting we changed
 
-		// v3.3.1-streamline: Native C-ABI interop with nvSTFix.dll (v0.4.6+)
-		struct NvSTFixInteropAbiV1
+		// v3.3.1 / v3.3.7: Native C-ABI interop with nvSTFix.dll (v0.4.6+ API v1, v0.5.4+ API v2)
+		struct NvSTFixInteropAbiV2
 		{
+			// API v1 prefix (bytes 0..15)
 			std::uint32_t structSize;
 			std::uint32_t apiVersion;
 			std::uint8_t  physicalClampActive;
@@ -410,16 +416,39 @@ namespace STQC
 			std::uint8_t  demoteTexturesActive;
 			std::uint8_t  reserved0;
 			std::uint32_t physicalReserveMiB;
-		};
-		static_assert(sizeof(NvSTFixInteropAbiV1) == 16u, "NvSTFixInteropAbiV1 size mismatch");
-		using PFN_nvSTFix_GetInteropInfo = bool(__cdecl*)(NvSTFixInteropAbiV1*) noexcept;
 
-		std::mutex                g_nvstfixInfoMutex;
-		NvSTFixRuntimeInfo        g_cachedNvSTFixInfo{};
-		std::atomic<bool>         g_nvstfixPhysicalClampActive{ false };
-		std::atomic<bool>         g_nvstfixResPrioActive{ false };
-		std::atomic<bool>         g_nvstfixDemoteTexActive{ false };
-		std::atomic<bool>         g_nvstfixInitialLogEmitted{ false };
+			// API v2 extension (bytes 16..47, populated when nvSTFix returns apiVersion >= 2)
+			std::uint8_t  shimActive;
+			std::uint8_t  dlssgActive;
+			std::uint8_t  dlssgRetainActive;
+			std::uint8_t  uiRecompositionActive;
+			std::uint8_t  nvmlTelemetryValid;
+			std::uint8_t  streamline214Active;
+			std::uint8_t  reserved1;
+			std::uint8_t  reserved2;
+			std::uint32_t physUsedMiB;
+			std::uint32_t physTotalMiB;
+			std::uint32_t physFreeMiB;
+			std::uint32_t demotedMiB;
+			std::uint32_t effectiveBudgetMiB;
+			std::uint32_t effectiveOtherMiB;
+		};
+		static_assert(sizeof(NvSTFixInteropAbiV2) == 48u, "NvSTFixInteropAbiV2 size mismatch");
+		using PFN_nvSTFix_GetInteropInfo = bool(__cdecl*)(NvSTFixInteropAbiV2*) noexcept;
+
+		std::mutex                              g_nvstfixInfoMutex;
+		NvSTFixRuntimeInfo                      g_cachedNvSTFixInfo{};
+		std::atomic<PFN_nvSTFix_GetInteropInfo> g_nvstfixGetInteropFn{ nullptr };
+		std::atomic<bool>                       g_nvstfixModuleProbed{ false };
+		std::atomic<bool>                       g_nvstfixModuleFound{ false };
+		std::atomic<bool>                       g_nvstfixPhysicalClampActive{ false };
+		std::atomic<bool>                       g_nvstfixResPrioActive{ false };
+		std::atomic<bool>                       g_nvstfixDemoteTexActive{ false };
+		std::atomic<bool>                       g_nvstfixShimActive{ false };
+		std::atomic<bool>                       g_nvstfixStreamline214Active{ false };
+		std::atomic<bool>                       g_nvstfixDlssgRetainActive{ false };
+		std::atomic<bool>                       g_nvstfixUiRecompActive{ false };
+		std::atomic<bool>                       g_nvstfixInitialLogEmitted{ false };
 
 		// v3.1.1 Native DisplaySettingSync callback (0x14083CF60) for real live FG/Upscaler teardown
 		// Invoked on Starfield's Main Thread via SFSE::GetTaskInterface()->AddTask() so uiFrameGenerationTech
@@ -2411,11 +2440,13 @@ namespace STQC
 				return;
 			}
 			const auto sampleMs = g_dxgiSyncSampleMs.load(std::memory_order_acquire);
-			if (sampleMs == 0 || (NowMs() - sampleMs) > 2000ULL) {
+			const auto nowMs    = NowMs();
+			if (sampleMs == 0 || nowMs < sampleMs || (nowMs - sampleMs) > 2000ULL) {
 				return;
 			}
-			const auto realBudget = g_dxgiSyncLocalBudgetBytes.load(std::memory_order_relaxed);
-			const auto realUsage  = g_dxgiSyncLocalUsageBytes.load(std::memory_order_relaxed);
+			const auto sampleAgeMs = nowMs - sampleMs;
+			const auto realBudget  = g_dxgiSyncLocalBudgetBytes.load(std::memory_order_relaxed);
+			const auto realUsage   = g_dxgiSyncLocalUsageBytes.load(std::memory_order_relaxed);
 			if (realBudget < 512ULL * 1024ULL * 1024ULL) {
 				return;
 			}
@@ -2431,7 +2462,11 @@ namespace STQC
 				g_dxgiBudgetSyncDrops.fetch_add(1u, std::memory_order_relaxed);
 			}
 			// Surface external Local VRAM usage spikes >= 64 MB without waiting for 30 D3D12MA allocs.
-			if (realUsage >= a_outStats[1] + kSyncThresholdBytes) {
+			// Under nvSTFix physical clamp, require a fresh (<=150 ms) DXGI sample so transient
+			// menu spikes already freed by nvSTFix never linger in a_outStats[1].
+			const bool usageFreshEnough =
+				!g_nvstfixPhysicalClampActive.load(std::memory_order_relaxed) || (sampleAgeMs <= 150ULL);
+			if (usageFreshEnough && realUsage >= a_outStats[1] + kSyncThresholdBytes) {
 				a_outStats[1] = realUsage;
 				g_dxgiUsageSyncSpikes.fetch_add(1u, std::memory_order_relaxed);
 			}
@@ -2649,6 +2684,14 @@ namespace STQC
 			if (!g_origReleaseSlViewport) {
 				return;
 			}
+			// v3.3.7: When nvSTFix's Streamline shim is active, delegate Streamline viewport
+			// teardown cleanly to nvSTFix (which blocks slSetFeatureLoaded(false), eagerly frees
+			// superseded DLSS-G viewports, and deduplicates deferred slFreeResources) without
+			// injecting a redundant synchronous FlushQueues(0x7) stall or mutating +0x1C4.
+			if (g_nvstfixShimActive.load(std::memory_order_acquire)) {
+				g_origReleaseSlViewport(a_viewportData);
+				return;
+			}
 			std::uint8_t* deferredImpl = nullptr;
 			std::uint8_t  prevImm      = 0;
 			bool          immModified  = false;
@@ -2757,22 +2800,25 @@ namespace STQC
 			// Proactive WDDM residency protection: every 5s during gameplay (or immediately on
 			// pressure transitions), keep RenderGraph & Streamline slabs HIGH and apply asymmetric
 			// LOW/NORMAL priority to cold GlobalGpuMemoryManager texture/mesh slabs.
-			// When nvSTFix v0.4.6+ is actively managing texture-heap residency (MINIMUM priority),
-			// STQC yields gm slab demotion to nvSTFix to eliminate WDDM priority tug-of-war while
-			// still reinforcing RenderGraph & Streamline HIGH slabs every 5s.
+			// When nvSTFix is actively managing D3D12 residency (RT/DS/SL HIGH + textures MINIMUM
+			// at creation time), STQC yields both gm slab demotion and hot-slab periodic scans to
+			// nvSTFix (eliminating slMapLock spinlock contention on the render thread every 5s).
 			if (!g_isLoadingMenuOpen.load(std::memory_order_acquire) &&
 			    !g_isMainMenuOpen.load(std::memory_order_acquire) &&
 			    g_maxSeenHandle.load(std::memory_order_relaxed) >= 128u) {
-				const auto now              = NowMs();
-				const auto last             = g_lastProactivePrioBoostMs.load(std::memory_order_relaxed);
-				const bool nvstHandlesGm    = g_nvstfixDemoteTexActive.load(std::memory_order_acquire);
-				const bool wantDemote       = g_demoteColdTexturesToLow.load(std::memory_order_acquire);
-				const bool stateFlip        = !nvstHandlesGm && (wantDemote != g_lastAppliedGmDemote.load(std::memory_order_relaxed));
-				const bool periodic         = (last == 0 || (now - last) >= 5000ULL);
+				const auto now            = NowMs();
+				const auto last           = g_lastProactivePrioBoostMs.load(std::memory_order_relaxed);
+				const bool nvstHandlesHot = g_nvstfixResPrioActive.load(std::memory_order_acquire);
+				const bool nvstHandlesGm  = g_nvstfixDemoteTexActive.load(std::memory_order_acquire);
+				const bool wantDemote     = g_demoteColdTexturesToLow.load(std::memory_order_acquire);
+				const bool stateFlip      = !nvstHandlesGm && (wantDemote != g_lastAppliedGmDemote.load(std::memory_order_relaxed));
+				const bool periodic       = (last == 0 || (now - last) >= 5000ULL);
 				if (stateFlip || periodic) {
 					if (periodic) {
 						g_lastProactivePrioBoostMs.store(now, std::memory_order_relaxed);
-						BoostHotSlabsResidencySEH();
+						if (!nvstHandlesHot) {
+							BoostHotSlabsResidencySEH();
+						}
 					}
 					if (!nvstHandlesGm) {
 						std::uint32_t gmChanged = 0;
@@ -2944,20 +2990,49 @@ namespace STQC
 		NvSTFixRuntimeInfo RefreshNvSTFixInteropImpl(bool a_logDetails) noexcept
 		{
 			NvSTFixRuntimeInfo info{};
-			HMODULE            nvstMod = GetModuleHandleW(L"nvSTFix.dll");
-			if (nvstMod) {
-				info.detected = true;
-				const auto getInterop = reinterpret_cast<PFN_nvSTFix_GetInteropInfo>(
-					GetProcAddress(nvstMod, "nvSTFix_GetInteropInfo"));
-				if (getInterop) {
-					NvSTFixInteropAbiV1 abi{};
-					abi.structSize = sizeof(abi);
-					if (getInterop(&abi) && abi.apiVersion >= 1u) {
-						info.interopAvailable     = true;
-						info.physicalClampActive  = (abi.physicalClampActive != 0u);
-						info.residencyPrioActive  = (abi.residencyPrioActive != 0u);
-						info.demoteTexturesActive = (abi.demoteTexturesActive != 0u);
-						info.physicalReserveMiB   = abi.physicalReserveMiB;
+
+			// Probe nvSTFix.dll & export pointer once; subsequent ticks stay 100% lock-free / zero-Win32.
+			if (!g_nvstfixModuleProbed.load(std::memory_order_acquire)) {
+				HMODULE nvstMod = GetModuleHandleW(L"nvSTFix.dll");
+				if (nvstMod) {
+					g_nvstfixModuleFound.store(true, std::memory_order_release);
+					const auto fn = reinterpret_cast<PFN_nvSTFix_GetInteropInfo>(
+						GetProcAddress(nvstMod, "nvSTFix_GetInteropInfo"));
+					g_nvstfixGetInteropFn.store(fn, std::memory_order_release);
+				}
+				g_nvstfixModuleProbed.store(true, std::memory_order_release);
+			}
+
+			info.detected = g_nvstfixModuleFound.load(std::memory_order_acquire);
+			if (const auto getInterop = g_nvstfixGetInteropFn.load(std::memory_order_acquire)) {
+				NvSTFixInteropAbiV2 abi{};
+				abi.structSize = sizeof(abi);
+				if (getInterop(&abi) && abi.apiVersion >= 1u) {
+					info.interopAvailable     = true;
+					info.apiVersion           = abi.apiVersion;
+					info.physicalClampActive  = (abi.physicalClampActive != 0u);
+					info.residencyPrioActive  = (abi.residencyPrioActive != 0u);
+					info.demoteTexturesActive = (abi.demoteTexturesActive != 0u);
+					info.physicalReserveMiB   = abi.physicalReserveMiB;
+
+					if (abi.apiVersion >= 2u && abi.structSize >= sizeof(NvSTFixInteropAbiV2)) {
+						info.shimActive            = (abi.shimActive != 0u);
+						info.streamline214Active   = (abi.streamline214Active != 0u);
+						info.dlssgActive           = (abi.dlssgActive != 0u);
+						info.dlssgRetainActive     = (abi.dlssgRetainActive != 0u);
+						info.uiRecompositionActive = (abi.uiRecompositionActive != 0u);
+						info.nvmlTelemetryValid    = (abi.nvmlTelemetryValid != 0u);
+						info.physUsedMiB           = abi.physUsedMiB;
+						info.physTotalMiB          = abi.physTotalMiB;
+						info.physFreeMiB           = abi.physFreeMiB;
+						info.demotedMiB            = abi.demotedMiB;
+						info.effectiveBudgetMiB    = abi.effectiveBudgetMiB;
+						info.effectiveOtherMiB     = abi.effectiveOtherMiB;
+					} else {
+						// API v1 fallback (nvSTFix v0.4.6..v0.5.3): infer active NVIDIA shim from
+						// active hooks so inert non-NVIDIA installs keep STQC in standalone mode.
+						info.shimActive        = info.physicalClampActive || info.residencyPrioActive;
+						info.dlssgRetainActive = info.shimActive;
 					}
 				}
 			}
@@ -2969,19 +3044,28 @@ namespace STQC
 			g_nvstfixPhysicalClampActive.store(info.physicalClampActive, std::memory_order_release);
 			g_nvstfixResPrioActive.store(info.residencyPrioActive, std::memory_order_release);
 			g_nvstfixDemoteTexActive.store(info.demoteTexturesActive, std::memory_order_release);
+			g_nvstfixShimActive.store(info.shimActive, std::memory_order_release);
+			g_nvstfixStreamline214Active.store(info.streamline214Active, std::memory_order_release);
+			g_nvstfixDlssgRetainActive.store(info.dlssgRetainActive, std::memory_order_release);
+			g_nvstfixUiRecompActive.store(info.uiRecompositionActive, std::memory_order_release);
 
 			if (a_logDetails && info.detected && !g_nvstfixInitialLogEmitted.exchange(true, std::memory_order_acq_rel)) {
 				if (info.interopAvailable) {
 					REX::INFO(
-						"STQC: nvSTFix.dll native interop active (physicalClamp={}, reserve={} MiB, residencyPrio={}, demoteTex={}) — "
-						"coordinating physical-clamped streaming margins, Watchdog thresholds, and WDDM texture residency.",
+						"STQC: nvSTFix.dll native interop v{} active (shim={}, sl214={}, dlssgRetain={}, uiRecomp={}, physicalClamp={}, reserve={} MiB, residencyPrio={}, demoteTex={}) — "
+						"coordinating VRAM margins, Watchdog ramp, MenuDecay, KeepUpscaler, FG Damper, and WDDM residency.",
+						info.apiVersion,
+						info.shimActive,
+						info.streamline214Active,
+						info.dlssgRetainActive,
+						info.uiRecompositionActive,
 						info.physicalClampActive,
 						info.physicalReserveMiB,
 						info.residencyPrioActive,
 						info.demoteTexturesActive);
 				} else {
 					REX::WARN(
-						"STQC: Legacy nvSTFix.dll detected without nvSTFix_GetInteropInfo export — update nvSTFix to v0.4.6+ for automatic VRAM margin & residency interop.");
+						"STQC: Legacy nvSTFix.dll detected without nvSTFix_GetInteropInfo export — update nvSTFix to v0.4.6+ (v0.5.4+ recommended) for full automatic interop.");
 				}
 			}
 			return info;
@@ -3130,6 +3214,10 @@ namespace STQC
 				g_cachedDlssInfo = info;
 			}
 			g_dlssFgActiveCached.store(info.anyFrameGenActive, std::memory_order_release);
+			g_fsr3FgActiveCached.store(info.fsr3FrameGenActive, std::memory_order_release);
+			g_streamlineModernDetected.store(
+				info.slMajor > 2u || (info.slMajor == 2u && info.slMinor > 2u),
+				std::memory_order_release);
 			g_lastDlssRefreshMs.store(NowMs(), std::memory_order_relaxed);
 
 			if (a_logDetails || stateChanged || !g_dlssInitialLogEmitted.exchange(true, std::memory_order_acq_rel)) {
@@ -3186,6 +3274,34 @@ namespace STQC
 			}
 
 			return info;
+		}
+
+		// v3.3.7: Returns true when active nvSTFix or updated Streamline (>2.2.0) requires
+		// protecting DLSS/DLSS-G from live OnDisplaySettingChanged teardown during Emergency Purge.
+		[[nodiscard]] bool IsStreamlinePurgeProtected() noexcept
+		{
+			return g_nvstfixShimActive.load(std::memory_order_acquire) ||
+			       g_nvstfixStreamline214Active.load(std::memory_order_acquire) ||
+			       g_streamlineModernDetected.load(std::memory_order_acquire);
+		}
+
+		// v3.3.7: In iKeepUpscalerInMenus=2 (Auto), delegate NVIDIA DLSS/DLSS-G menu handling
+		// cleanly to nvSTFix (which keeps DLSS-G warm in eOff with 0 ms rebuild and zero leak),
+		// while preserving Auto protection for FSR2/FSR3/XeSS/FSR3-FG/OptiScaler and standalone setups.
+		[[nodiscard]] bool ShouldAutoKeepUpscalerInMenus(const DlssRuntimeInfo& a_dlss) noexcept
+		{
+			if (!a_dlss.NeedsOverrideProtection()) {
+				return false;
+			}
+			if (g_nvstfixShimActive.load(std::memory_order_acquire) && !a_dlss.optiScalerDetected) {
+				const bool nvidiaStreamlineOnly =
+					(a_dlss.upscalingTech == 4u || a_dlss.upscalingTech <= 2u) &&
+					(a_dlss.frameGenTech != 2u);
+				if (nvidiaStreamlineOnly) {
+					return false;
+				}
+			}
+			return true;
 		}
 
 		bool UpdateMenuUpscalerLocked(bool a_keep) noexcept
@@ -3247,7 +3363,7 @@ namespace STQC
 			}
 			const auto updated = RefreshDlssRuntimeInfoImpl(false);
 			if (g_keepUpscalerMode.load(std::memory_order_relaxed) == 2) {
-				UpdateMenuUpscalerLocked(updated.NeedsOverrideProtection());
+				UpdateMenuUpscalerLocked(ShouldAutoKeepUpscalerInMenus(updated));
 			}
 		}
 
@@ -3375,9 +3491,9 @@ namespace STQC
 
 			const bool nvstClamp = g_nvstfixPhysicalClampActive.load(std::memory_order_acquire);
 			const bool vramTight = a_purgeActive || a_panicBoost > 0 || a_engState == 3 ||
-			                       (nvstClamp ? (a_pct >= 98ULL) : (a_pct >= 88ULL));
+			                       (nvstClamp ? (a_pct >= 90ULL) : (a_pct >= 88ULL));
 			const bool vramRelax = !a_purgeActive && a_panicBoost == 0 && a_engState != 3 &&
-			                       (nvstClamp ? (a_pct <= 94ULL) : (a_pct <= 82ULL));
+			                       (nvstClamp ? (a_pct <= 84ULL) : (a_pct <= 82ULL));
 			if (vramTight) {
 				g_cameraVramClamped = true;
 			} else if (vramRelax) {
@@ -3735,7 +3851,9 @@ namespace STQC
 
 			const auto now  = NowMs();
 			const auto last = g_lastVramPollMs.load(std::memory_order_relaxed);
-			if (now - last < kVramPollIntervalMs) {
+			const std::uint64_t pollIntervalMs =
+				g_nvstfixPhysicalClampActive.load(std::memory_order_relaxed) ? 100ULL : kVramPollIntervalMs;
+			if (now - last < pollIntervalMs) {
 				return;
 			}
 
@@ -3743,7 +3861,7 @@ namespace STQC
 			if (!lock.owns_lock()) {
 				return;
 			}
-			if (now - g_lastVramPollMs.load(std::memory_order_relaxed) < kVramPollIntervalMs) {
+			if (now - g_lastVramPollMs.load(std::memory_order_relaxed) < pollIntervalMs) {
 				return;
 			}
 			g_lastVramPollMs.store(now, std::memory_order_relaxed);
@@ -3795,6 +3913,13 @@ namespace STQC
 				return;
 			}
 
+			// Refresh live nvSTFix C-ABI v2 telemetry right after QueryDxgiVram() (which just updated
+			// nvSTFix's 100 ms NVML cache). Pure lock-free atomic loads on the nvSTFix side.
+			NvSTFixRuntimeInfo nvst{};
+			if (g_nvstfixGetInteropFn.load(std::memory_order_acquire)) {
+				nvst = RefreshNvSTFixInteropImpl(false);
+			}
+
 			const std::uint64_t budgetMB = vram.localBudgetMB;
 			const std::uint64_t usageMB  = vram.localUsageMB;
 			const std::uint64_t pct      = vram.localPct;
@@ -3803,25 +3928,31 @@ namespace STQC
 			// Proportional DXGI margins: preserve proven 8 GB floors (256 / 384 / 768 MB) while
 			// scaling cleanly on 16-20 GB GPUs (~460 / 920 / 1480 MB on 16 GB) so 4K menu spikes
 			// never oscillate in a 95-99% panic loop.
-			// When nvSTFix v0.4.6+ is actively clamping DXGI Budget to physical free VRAM,
-			// budgetMB ALREADY sits `physicalReserveMiB` (~600 MiB) below the physical VRAM wall
-			// and native TextureStreamer State 3 already trims above `budgetMB - 128 MB`.
-			// Fire Watchdog panic ONLY as a true last-resort brake when usage genuinely overshoots
-			// the pre-clamped budget by >= 256 MB (or heavy WDDM shared spill), so Watchdog never
-			// hijacks manual STQC presets or crushes textures during healthy physical headroom.
+			// v3.3.7: When nvSTFix actively clamps DXGI Budget to physical free VRAM, budgetMB already
+			// sits `physicalReserveMiB` (~600 MiB) below the physical wall and native TextureStreamer
+			// State 3 already trims above `budgetMB - 128 MB`. Use a gentle +1 -> +2 cap (NEVER +3)
+			// plus API v2 WDDM demotion telemetry so GlobalGpuMemoryManager (gm) slabs never fragment.
 			const bool          nvstClamp              = g_nvstfixPhysicalClampActive.load(std::memory_order_acquire);
+			const std::uint32_t v2DemotedMB            = nvst.nvmlTelemetryValid ? nvst.demotedMiB : 0u;
 			const std::uint64_t panicMarginMB          = std::max<std::uint64_t>(256ULL, budgetMB / 32ULL);
 			const std::uint64_t safeRecoveryMarginMB   = std::max<std::uint64_t>(384ULL, budgetMB / 16ULL);
 			const std::uint64_t plentyRecoveryMarginMB = std::max<std::uint64_t>(768ULL, budgetMB / 10ULL);
 
-			// Trigger relief when LOCAL breaches the danger cliff OR when WDDM spills
-			// >=1024 MB into NON_LOCAL (Shared System RAM) under high LOCAL utilization.
 			const bool overCliff = nvstClamp
-			                           ? ((usageMB >= budgetMB + 256ULL) || (sharedMB >= 1024ULL && pct >= 90ULL))
-			                           : ((usageMB + panicMarginMB >= budgetMB) || (sharedMB >= 1024ULL && pct >= 75ULL));
+			                           ? ((usageMB >= budgetMB + 128ULL) ||
+			                              (sharedMB >= 1024ULL && pct >= 90ULL) ||
+			                              (v2DemotedMB >= 256u && pct >= 96ULL))
+			                           : ((usageMB + panicMarginMB >= budgetMB) ||
+			                              (sharedMB >= 1024ULL && pct >= 75ULL));
+			const bool overCliffStage2 = nvstClamp
+			                                 ? ((usageMB >= budgetMB + 256ULL) ||
+			                                    (sharedMB >= 1024ULL && pct >= 90ULL) ||
+			                                    (v2DemotedMB >= 512u && pct >= 98ULL))
+			                                 : overCliff;
 
 			const auto engSnap  = ReadEngineBudgetSnapshot();
 			const auto engState = engSnap.valid ? engSnap.budgetState : static_cast<std::uint8_t>(1);
+			g_lastEngBudgetState.store(engState, std::memory_order_relaxed);
 			PollDlssAutoGuard(now);
 			std::unique_lock budgetLock{ g_purgeMutex, std::try_to_lock };
 			if (!budgetLock.owns_lock()) {
@@ -3833,10 +3964,14 @@ namespace STQC
 				RestoreWatchdogIgnoreBudgetIfNeeded();
 				g_overCliffPolls     = 0;
 				g_underRecoveryPolls = 0;
-				g_vramHighPressure.store(nvstClamp ? (usageMB >= budgetMB) : (pct >= 90ULL), std::memory_order_release);
+				const bool highPressOff =
+					nvstClamp
+						? ((pct >= 92ULL) || (budgetMB > 192ULL && usageMB + 192ULL >= budgetMB) || engState == 3 || v2DemotedMB >= 128u)
+						: (pct >= 90ULL);
+				g_vramHighPressure.store(highPressOff, std::memory_order_release);
 				const bool          in3DPreview   = g_is3DPreviewMenuOpen.load(std::memory_order_acquire);
-				const std::uint64_t yieldEnterPct = nvstClamp ? (in3DPreview ? 96ULL : 102ULL) : (in3DPreview ? 85ULL : 93ULL);
-				const bool          nowYielding   = (pct >= yieldEnterPct);
+				const std::uint64_t yieldEnterPct = nvstClamp ? (in3DPreview ? 88ULL : 94ULL) : (in3DPreview ? 85ULL : 93ULL);
+				const bool          nowYielding   = (pct >= yieldEnterPct) || (nvstClamp && (engState == 3 || v2DemotedMB >= 128u));
 				g_menuDecayYielding.store(nowYielding, std::memory_order_release);
 				const bool purgeActive = g_purgeActive.load(std::memory_order_acquire);
 				if (pct >= 85ULL || engState == 3) {
@@ -3857,8 +3992,13 @@ namespace STQC
 				++g_overCliffPolls;
 				g_underRecoveryPolls = 0;
 
-				if (boost == 0 && g_overCliffPolls >= 2) {
-					g_panicBoost.store(2, std::memory_order_relaxed);
+				const std::uint32_t neededStage1Polls = nvstClamp ? 3u : 2u;
+				const std::int32_t  stage1Boost       = nvstClamp ? 1 : 2;
+				const std::int32_t  stage2Boost       = nvstClamp ? 2 : 3;
+				const std::uint64_t stage2DelayMs     = nvstClamp ? 3000ULL : 2500ULL;
+
+				if (boost == 0 && g_overCliffPolls >= neededStage1Polls) {
+					g_panicBoost.store(stage1Boost, std::memory_order_relaxed);
 					g_lastStepMs = now;
 					bool suspendedIgnore = false;
 					if (ReadEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, false)) {
@@ -3868,14 +4008,16 @@ namespace STQC
 						}
 					}
 					REX::WARN(
-						"STQC: VRAM Watchdog PANIC Stage 1 (Local {}/{} MB, {}% | Shared {} MB) — adding +2 emergency mip relief{} to prevent 1 FPS WDDM paging.",
+						"STQC: VRAM Watchdog PANIC Stage 1 (Local {}/{} MB, {}% | Shared {} MB | demoted={} MB) — adding +{} emergency mip relief{} to prevent 1 FPS WDDM paging.",
 						usageMB,
 						budgetMB,
 						pct,
 						sharedMB,
+						v2DemotedMB,
+						stage1Boost,
 						suspendedIgnore ? " + temporarily suspending bIgnoreGPUBudget" : "");
-				} else if (boost == 2 && (now - g_lastStepMs) >= 2500ULL) {
-					g_panicBoost.store(3, std::memory_order_relaxed);
+				} else if (boost == stage1Boost && overCliffStage2 && (now - g_lastStepMs) >= stage2DelayMs) {
+					g_panicBoost.store(stage2Boost, std::memory_order_relaxed);
 					g_lastStepMs = now;
 					if (ReadEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, false)) {
 						if (WriteEngineSettingHook<bool>("bIgnoreGPUBudget:Textures"sv, false)) {
@@ -3883,11 +4025,13 @@ namespace STQC
 						}
 					}
 					REX::WARN(
-						"STQC: VRAM Watchdog PANIC Stage 2 (Local {}/{} MB, {}% | Shared {} MB) — escalating emergency mip relief to +3.",
+						"STQC: VRAM Watchdog PANIC Stage 2 (Local {}/{} MB, {}% | Shared {} MB | demoted={} MB) — escalating emergency mip relief to +{}.",
 						usageMB,
 						budgetMB,
 						pct,
-						sharedMB);
+						sharedMB,
+						v2DemotedMB,
+						stage2Boost);
 				}
 			} else {
 				g_overCliffPolls = 0;
@@ -3896,10 +4040,10 @@ namespace STQC
 					const auto holdMs     = static_cast<std::uint64_t>(g_vramWatchdogHoldMs.load(std::memory_order_relaxed));
 					const bool heldEnough = (now - g_lastStepMs) >= holdMs;
 					const bool plentyFree = nvstClamp
-					                            ? (usageMB + 64ULL <= budgetMB)
+					                            ? (usageMB + 64ULL <= budgetMB && v2DemotedMB < 128u)
 					                            : (usageMB + plentyRecoveryMarginMB <= budgetMB);
 					const bool safeFree   = nvstClamp
-					                            ? (usageMB <= budgetMB + 64ULL)
+					                            ? (usageMB <= budgetMB + 64ULL && v2DemotedMB < 256u)
 					                            : (usageMB + safeRecoveryMarginMB <= budgetMB);
 
 					if (heldEnough && plentyFree) {
@@ -3916,7 +4060,7 @@ namespace STQC
 					} else if (heldEnough && safeFree) {
 						++g_underRecoveryPolls;
 						if (g_underRecoveryPolls >= 2) {
-							const std::int32_t nextBoost = (boost > 2) ? 2 : 0;
+							const std::int32_t nextBoost = nvstClamp ? (boost > 1 ? boost - 1 : 0) : (boost > 2 ? 2 : 0);
 							g_panicBoost.store(nextBoost, std::memory_order_relaxed);
 							if (nextBoost == 0) {
 								RestoreWatchdogIgnoreBudgetIfNeeded();
@@ -3938,22 +4082,27 @@ namespace STQC
 			}
 
 			const auto currentBoost = g_panicBoost.load(std::memory_order_relaxed);
-			const bool highPressure = (nvstClamp ? (usageMB >= budgetMB) : (pct >= 90ULL)) || (currentBoost > 0);
+			const bool highPressure =
+				(nvstClamp
+					 ? ((pct >= 92ULL) || (budgetMB > 192ULL && usageMB + 192ULL >= budgetMB) || engState == 3 || v2DemotedMB >= 128u)
+					 : (pct >= 90ULL)) ||
+				(currentBoost > 0);
 			g_vramHighPressure.store(highPressure, std::memory_order_release);
 
-			// v3.0.5NV: Yield surgical MenuDecayFix earlier while heavy 3D-preview menus are open
-			// so 3D previews never oscillate lock/unlock; under nvSTFix physical clamp, budgetMB is
-			// already ~600 MB below physical full, so raise yield thresholds accordingly (96%/102%).
+			// v3.3.7: Under nvSTFix physical clamp, yield MenuDecayFix preventively at 88%/94% (or
+			// immediately on engState=3 / WDDM demotion) so world-texture locks never delay native
+			// eviction near the physical VRAM ceiling.
 			const bool          in3DPreview    = g_is3DPreviewMenuOpen.load(std::memory_order_acquire);
-			const std::uint64_t yieldEnterPct  = nvstClamp ? (in3DPreview ? 96ULL : 102ULL) : (in3DPreview ? 85ULL : 93ULL);
-			const std::uint64_t yieldResumePct = nvstClamp ? (in3DPreview ? 90ULL : 98ULL)  : (in3DPreview ? 78ULL : 90ULL);
+			const std::uint64_t yieldEnterPct  = nvstClamp ? (in3DPreview ? 88ULL : 94ULL) : (in3DPreview ? 85ULL : 93ULL);
+			const std::uint64_t yieldResumePct = nvstClamp ? (in3DPreview ? 82ULL : 88ULL) : (in3DPreview ? 78ULL : 90ULL);
+			const bool          forceYield     = (currentBoost > 0) || (nvstClamp && (engState == 3 || v2DemotedMB >= 128u));
 			const bool          wasYielding    = g_menuDecayYielding.load(std::memory_order_relaxed);
 			bool                nowYielding    = wasYielding;
 			if (!wasYielding) {
 				g_menuDecayResumePolls = 0;
-				nowYielding            = (pct >= yieldEnterPct || currentBoost > 0);
+				nowYielding            = (pct >= yieldEnterPct || forceYield);
 			} else {
-				if (currentBoost > 0 || pct >= yieldResumePct) {
+				if (forceYield || pct >= yieldResumePct) {
 					g_menuDecayResumePolls = 0;
 					nowYielding            = true;
 				} else {
@@ -4016,14 +4165,13 @@ namespace STQC
 			g_fgDamperUntilMs.store(0, std::memory_order_release);
 			if (g_fgDamperActive) {
 				WriteEngineSettingHook<std::uint32_t>("uiMaximumIncreasePerIterationScreenSize:Textures"sv, g_fgDamperOrigMaxInc);
-				WriteEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, g_fgDamperOrigMinDec);
 				g_fgDamperActive = false;
 			}
 		}
 
 		void PollFgDamper(std::uint64_t a_now) noexcept
 		{
-			if (!g_fgDamperUntilMs.load(std::memory_order_acquire)) {
+			if (!g_fgDamperUntilMs.load(std::memory_order_acquire) && !g_fgDamperActive) {
 				return;
 			}
 
@@ -4032,37 +4180,39 @@ namespace STQC
 				return;
 			}
 
-			const auto curUntil = g_fgDamperUntilMs.load(std::memory_order_acquire);
-			const bool wantActive = (curUntil != 0 && a_now < curUntil);
+			const auto curUntil      = g_fgDamperUntilMs.load(std::memory_order_acquire);
+			const bool nvstHandlesFg = g_nvstfixShimActive.load(std::memory_order_acquire) &&
+			                           !g_fsr3FgActiveCached.load(std::memory_order_acquire);
+			const bool vramPressured = g_vramHighPressure.load(std::memory_order_acquire) ||
+			                           g_panicBoost.load(std::memory_order_relaxed) > 0 ||
+			                           g_lastEngBudgetState.load(std::memory_order_relaxed) == 3;
+			const bool wantActive    = (curUntil != 0 && a_now < curUntil) && !nvstHandlesFg && !vramPressured;
 
 			if (wantActive && !g_fgDamperActive) {
 				g_fgDamperOrigMaxInc = ReadEngineSettingHook<std::uint32_t>("uiMaximumIncreasePerIterationScreenSize:Textures"sv, 64u);
-				g_fgDamperOrigMinDec = ReadEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, 512u);
 				const std::uint32_t dampedInc = std::min<std::uint32_t>(g_fgDamperOrigMaxInc, 34u);
-				const std::uint32_t dampedDec = std::min<std::uint32_t>(g_fgDamperOrigMinDec, 128u);
+				// v3.3.7: NEVER throttle uiMinimumDecreasePerIterationScreenSize — eviction must stay
+				// at full preset speed (512 MB/iter) so VRAM spikes clear immediately.
 				WriteEngineSettingHook<std::uint32_t>("uiMaximumIncreasePerIterationScreenSize:Textures"sv, dampedInc);
-				WriteEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, dampedDec);
 				g_fgDamperActive = true;
 				if (g_menuLagDebugLog.load(std::memory_order_relaxed)) {
 					REX::DEBUG(
-						"STQC: [FG Damper] Softening texture streaming (+{}/-{} -> +{}/-{} MB/iter for {} ms) while Frame Generation settles.",
+						"STQC: [FG Damper] Softening texture uploads (+{} -> +{} MB/iter for {} ms; eviction untouched) while Frame Generation settles.",
 						g_fgDamperOrigMaxInc,
-						g_fgDamperOrigMinDec,
 						dampedInc,
-						dampedDec,
 						curUntil - a_now);
 				}
 			} else if (!wantActive && g_fgDamperActive) {
 				WriteEngineSettingHook<std::uint32_t>("uiMaximumIncreasePerIterationScreenSize:Textures"sv, g_fgDamperOrigMaxInc);
-				WriteEngineSettingHook<std::uint32_t>("uiMinimumDecreasePerIterationScreenSize:Textures"sv, g_fgDamperOrigMinDec);
 				g_fgDamperActive = false;
 				g_fgDamperUntilMs.store(0, std::memory_order_release);
 				if (g_menuLagDebugLog.load(std::memory_order_relaxed)) {
 					REX::DEBUG(
-						"STQC: [FG Damper] Restored preset texture streaming (+{}/-{} MB/iter).",
-						g_fgDamperOrigMaxInc,
-						g_fgDamperOrigMinDec);
+						"STQC: [FG Damper] Restored preset texture upload speed (+{} MB/iter).",
+						g_fgDamperOrigMaxInc);
 				}
+			} else if (!wantActive && curUntil != 0) {
+				g_fgDamperUntilMs.store(0, std::memory_order_release);
 			}
 		}
 
@@ -4100,11 +4250,12 @@ namespace STQC
 			g_purgeDlssInfo             = RefreshDlssRuntimeInfoImpl(false);
 
 			const std::int32_t dlssStrat = g_purgeDlssStrategy.load(std::memory_order_relaxed);
-			// v3.1.0: Strategy 1 [Default] uses Ordered 4-Stage Reset (FG=0 -> Upscaler->CAS ->
-			// CAS->Upscaler -> FG restore while textures remain held -> Release textures) universally
-			// for BOTH DLSS-G (1) and FSR3-FG (2) with any upscaler (DLSS/FSR2/FSR3/XeSS/OptiScaler).
-			// SafeNudge is strictly opt-in (iPurgeDlssStrategy = 2).
-			g_purgeUseSafeNudge = (dlssStrat == 2 && g_purgeOrigUpscaler > 2u);
+			// v3.3.7: Under nvSTFix or updated Streamline (>2.2.0), never call OnDisplaySettingChanged
+			// to toggle DLSS/DLSS-G (Stage 2 upscaler reset leaks ~250 MB VRAM + ~200 MB RAM priv
+			// per cycle and risks teardown CTD). Force Safe Nudge automatically for NVIDIA DLSS/DLSS-G.
+			const bool forcedStreamlineSafeNudge =
+				IsStreamlinePurgeProtected() && (g_purgeOrigUpscaler == 4u || g_purgeOrigFrameGen == 1u);
+			g_purgeUseSafeNudge = forcedStreamlineSafeNudge || (dlssStrat == 2 && g_purgeOrigUpscaler > 2u);
 
 			// Ordered Frame Generation teardown: disable FG (DLSS-G=1 or FSR3-FG=2) FIRST during
 			// Stage 1 via Starfield's real OnDisplaySettingChanged callback (0x14083CF60) so FG
@@ -4180,8 +4331,9 @@ namespace STQC
 			g_purgeTotalStages  = g_purgeModifiedFrameGen ? 4u : 3u;
 
 			const char* dlssModeStr =
-				g_purgeUseSafeNudge     ? "SafeNudge(opt-in)" :
-				g_purgeModifiedFrameGen ? "Ordered4Stage(FG->Upscaler->FG->Tex)" : "StandardReset";
+				forcedStreamlineSafeNudge ? "SafeNudge(nvSTFix/SL2.14-guard)" :
+				g_purgeUseSafeNudge       ? "SafeNudge(opt-in)" :
+				g_purgeModifiedFrameGen   ? "Ordered4Stage(FG->Upscaler->FG->Tex)" : "StandardReset";
 
 			REX::WARN(
 				"STQC: [EMERGENCY PURGE] Stage 1/{} ({} | {} | syncCb={} rtPurge={}) — {} (+{} mip, freeBudget {}->{} MB, pendingEvict={} MB{}, budgetState={}) + RenderGraph pool purge (Local {}/{} MB ({}%), Shared {} MB, RAM ws={}MB priv={}MB, upscaler={}[{}], fg={})...",
@@ -4236,9 +4388,12 @@ namespace STQC
 			g_lastPurgeFinishMs = a_now;
 			g_consecutiveSlowTicks.store(0, std::memory_order_relaxed);
 			if (g_purgeHadFrameGen) {
-				// v3.0.3NV: Ramp textures back gently (+34/-128 MB/iter for 2.0s) after Stage 4/4
-				// so freshly restored DLSS-G never gets hit by a sudden streaming spike.
-				g_fgDamperUntilMs.store(a_now + 2000ULL, std::memory_order_release);
+				const bool nvstHandlesFg = g_nvstfixShimActive.load(std::memory_order_acquire) &&
+				                           !g_fsr3FgActiveCached.load(std::memory_order_acquire);
+				if (!nvstHandlesFg) {
+					// v3.3.7: Gently damp uploads (+34 MB/iter; eviction untouched) for 2.0s after Stage 4/4.
+					g_fgDamperUntilMs.store(a_now + 2000ULL, std::memory_order_release);
+				}
 				g_purgeHadFrameGen = false;
 			}
 
@@ -4323,10 +4478,19 @@ namespace STQC
 				}
 
 				// 2. Check automatic lockup recovery (leaky-bucket slow-frame score >=4, strict 20s cooldown)
-				if (a_autoTrigger &&
-				    g_autoPurgeOnLockup.load(std::memory_order_relaxed) &&
-				    (g_lastPurgeFinishMs == 0 || (now - g_lastPurgeFinishMs) >= 20000ULL)) {
-					StartEmergencyPurgeLocked(now, "Auto-Lockup >=4 slow frames"sv, true);
+				// v3.3.7: Automatically suppressed when nvSTFix or Streamline > 2.2.0 is active so live
+				// upscaler/FG teardown can never trigger memory leaks or CTDs (manual F10 remains available
+				// in Safe Nudge mode).
+				if (a_autoTrigger && g_autoPurgeOnLockup.load(std::memory_order_relaxed)) {
+					if (IsStreamlinePurgeProtected()) {
+						g_consecutiveSlowTicks.store(0, std::memory_order_relaxed);
+						if (!g_autoPurgeSuppressLogged.exchange(true, std::memory_order_acq_rel)) {
+							REX::INFO(
+								"STQC: Auto Emergency Purge suppressed automatically because nvSTFix / Streamline > 2.2.0 is active (manual hotkey remains available in Safe Nudge mode).");
+						}
+					} else if (g_lastPurgeFinishMs == 0 || (now - g_lastPurgeFinishMs) >= 20000ULL) {
+						StartEmergencyPurgeLocked(now, "Auto-Lockup >=4 slow frames"sv, true);
+					}
 				}
 				return;
 			}
@@ -4608,7 +4772,8 @@ namespace STQC
 
 		void RefreshMenuDecayCooldownFlag() noexcept
 		{
-			if (!g_menuLagFixEnabled.load(std::memory_order_relaxed)) {
+			if (!g_menuLagFixEnabled.load(std::memory_order_relaxed) ||
+			    g_menuDecayYielding.load(std::memory_order_acquire)) {
 				g_menuDecayCooldownFlag = 0;
 				return;
 			}
@@ -4788,6 +4953,7 @@ namespace STQC
 				const bool enabled = g_menuLagFixEnabled.load(std::memory_order_relaxed);
 
 				std::scoped_lock lock{ g_menuMutex };
+				const bool       yielding = g_menuDecayYielding.load(std::memory_order_acquire);
 				if (a_event.opening) {
 					const bool wasEmpty = g_openPauseMenus.empty();
 					g_openPauseMenus.emplace(name);
@@ -4798,7 +4964,7 @@ namespace STQC
 					}
 					g_resumeAtTickMs.store(0, std::memory_order_release);
 					if (surgical && enabled) {
-						g_menuDecayCooldownFlag = 1;
+						g_menuDecayCooldownFlag = yielding ? 0 : 1;
 					}
 					if (wasEmpty) {
 						g_skippedTicks.store(0, std::memory_order_relaxed);
@@ -4806,13 +4972,23 @@ namespace STQC
 						if (dbg && enabled) {
 							const auto vram = QueryDxgiVram();
 							if (surgical) {
-								REX::DEBUG(
-									"STQC: MenuDecayFix preserving world textures (opened '{}' | local={}/{} MB ({}%), shared={} MB).",
-									name,
-									vram.localUsageMB,
-									vram.localBudgetMB,
-									vram.localPct,
-									vram.nonLocalUsageMB);
+								if (yielding) {
+									REX::DEBUG(
+										"STQC: MenuDecayFix bypassed while yielding under VRAM pressure (opened '{}' | local={}/{} MB ({}%), shared={} MB).",
+										name,
+										vram.localUsageMB,
+										vram.localBudgetMB,
+										vram.localPct,
+										vram.nonLocalUsageMB);
+								} else {
+									REX::DEBUG(
+										"STQC: MenuDecayFix preserving world textures (opened '{}' | local={}/{} MB ({}%), shared={} MB).",
+										name,
+										vram.localUsageMB,
+										vram.localBudgetMB,
+										vram.localPct,
+										vram.nonLocalUsageMB);
+								}
 							} else {
 								REX::DEBUG(
 									"STQC: MenuLagFix (fallback) paused ScreenSizeBasedLOD (opened '{}' | local={}/{} MB ({}%), shared={} MB).",
@@ -4836,7 +5012,7 @@ namespace STQC
 					g_is3DPreviewMenuOpen.store(any3DPreview, std::memory_order_release);
 					if (g_openPauseMenus.empty()) {
 						const auto cooldown = g_menuCooldownMs.load(std::memory_order_relaxed);
-						if (cooldown > 0) {
+						if (cooldown > 0 && !yielding) {
 							g_resumeAtTickMs.store(NowMs() + cooldown, std::memory_order_release);
 							if (surgical && enabled) {
 								g_menuDecayCooldownFlag = 1;
@@ -4846,19 +5022,28 @@ namespace STQC
 							g_menuDecayCooldownFlag = 0;
 						}
 						g_isMenuPaused.store(false, std::memory_order_release);
+						// Refresh DXGI budget/usage immediately on menu close so Hook_QueryGpuMemoryStats
+						// never injects a stale pre-close menu spike into gameplay frames.
+						const auto vram          = QueryDxgiVram();
+						const bool nvstHandlesFg = g_nvstfixShimActive.load(std::memory_order_acquire) &&
+						                           !g_fsr3FgActiveCached.load(std::memory_order_acquire);
+						const bool vramPressured = g_vramHighPressure.load(std::memory_order_acquire) ||
+						                           g_panicBoost.load(std::memory_order_relaxed) > 0 ||
+						                           g_lastEngBudgetState.load(std::memory_order_relaxed) == 3;
 						if (g_dlssFgActiveCached.load(std::memory_order_acquire) &&
+						    !nvstHandlesFg &&
+						    !vramPressured &&
 						    !g_purgeActive.load(std::memory_order_acquire)) {
-							// v3.0.3NV: Soften texture streaming/eviction for 1.2s while Starfield
-							// re-enables DLSS-G Frame Generation after closing menus.
+							// v3.3.7: Gently damp texture uploads (+34 MB/iter; eviction untouched) for 1.2s
+							// while standalone FG / FSR3-FG settles after closing menus.
 							g_fgDamperUntilMs.store(NowMs() + 1200ULL, std::memory_order_release);
 						}
 						if (dbg && enabled) {
-							const auto vram = QueryDxgiVram();
 							if (surgical) {
 								const auto preserved = ReadMenuDecayPreservedCount() - g_menuDecaySessionStart;
 								REX::DEBUG(
 									"STQC: MenuDecayFix releasing guard after {} ms cooldown (closed '{}', preserved {} checks | local={}/{} MB ({}%), shared={} MB).",
-									cooldown,
+									yielding ? 0u : cooldown,
 									name,
 									preserved,
 									vram.localUsageMB,
@@ -6572,7 +6757,7 @@ namespace STQC
 	{
 		std::scoped_lock lock{ g_vramMutex };
 		g_keepUpscalerMode.store(std::clamp<std::int32_t>(a_mode, 0, 2), std::memory_order_release);
-		return UpdateMenuUpscalerLocked(a_mode == 1 || (a_mode == 2 && GetCachedDlssRuntimeInfo().NeedsOverrideProtection()));
+		return UpdateMenuUpscalerLocked(a_mode == 1 || (a_mode == 2 && ShouldAutoKeepUpscalerInMenus(GetCachedDlssRuntimeInfo())));
 	}
 
 	bool EngineHooks::RebuildAnisotropicSamplers(float a_maxAniso) noexcept
@@ -6718,9 +6903,20 @@ namespace STQC
 			(g_lastAppliedGmDemote.load(std::memory_order_relaxed) ? "LOW" : "NORM");
 		const auto meshSnap      = ReadMeshLodStatsSEH(g_meshSlotTablePtr);
 		const auto meshGuardTier = g_meshGuardAppliedTier.load(std::memory_order_relaxed);
+		const auto nvstSnap      = GetCachedNvSTFixInterop();
+		const std::string nvstPhysSuffix =
+			nvstSnap.nvmlTelemetryValid
+				? std::format(" | nvSTFix(v{}) phys={}/{}MB free={}MB demoted={}MB uiRecomp={}",
+					  nvstSnap.apiVersion,
+					  nvstSnap.physUsedMiB,
+					  nvstSnap.physTotalMiB,
+					  nvstSnap.physFreeMiB,
+					  nvstSnap.demotedMiB,
+					  nvstSnap.uiRecompositionActive ? 1 : 0)
+				: std::string{};
 
 		REX::INFO(
-			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) hero={}/{} apparel3P={}/{} (hits={}) pbrAux={}/{} (hits={}) | cam={}({:.2f}x) smoothHold={} | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] meshDeg=[{},{},{},{}](n={}) meshGuard=T{} | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB | RAM ws={}MB priv={}MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebal=(blk={},clamp={}) | slSyncFree={} | dxgiSync=(b={},u={}) staleFix={} gmPrio={}({})",
+			"STQC v{} SmartCap [{}]: tracked={} (BA2={}, DDS={}) | 4K+={}, 2K={}, 1K={}, <=512px={} | signage1K={}/{} (hits={}) hero={}/{} apparel3P={}/{} (hits={}) pbrAux={}/{} (hits={}) | cam={}({:.2f}x) smoothHold={} | worldDeg=[{},{},{},{}] signDeg=[{},{},{},{}] meshDeg=[{},{},{},{}](n={}) meshGuard=T{} | cap={} | warmOff={} | VRAM local={}/{} MB ({}%), shared={} MB{} | RAM ws={}MB priv={}MB | d3d12ma={}/{}MB rg={}({}) sl={}({}) gm={}({}) | engState={} pendingEvict={} MB (heals={}) | dlss={}.{}.{} (ovr={}, fg={}) | menuDecayPreserved={} | swapRebal=(blk={},clamp={}) | slSyncFree={} | dxgiSync=(b={},u={}) staleFix={} gmPrio={}({})",
 			Version::DISPLAY,
 			a_reason,
 			total,
@@ -6764,6 +6960,7 @@ namespace STQC
 			vram.localBudgetMB,
 			vram.localPct,
 			vram.nonLocalUsageMB,
+			nvstPhysSuffix,
 			ram.workingSetMB,
 			ram.privateMB,
 			pools.d3d12maBlockMB,
