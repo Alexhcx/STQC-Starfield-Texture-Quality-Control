@@ -1,5 +1,26 @@
 # STQC — Changelog
 
+## v3.3.7
+
+### Full `nvSTFix v0.5.4+` Harmony, Interop C-ABI v2 & Unified Streamline Build
+
+- **Unified Build (no separate Streamline Edition required):**
+  - Automatically detects active `nvSTFix.dll` (via C-ABI v1/v2) or updated Streamline DLLs (`> 2.2.0`) at runtime.
+  - When `nvSTFix` or Streamline `> 2.2.0` is active: suppresses `bAutoPurgeOnLockup` automatically and forces manual `F10` Emergency Purge into `Safe Nudge` (`iPurgeDlssStrategy = 2`) for DLSS/DLSS-G so live upscaler/FG teardown can never leak VRAM/RAM or CTD. Standalone Streamline 2.2 and AMD/Intel (FSR/XeSS/OptiScaler) users keep 100% existing behavior unchanged.
+- **`nvSTFix` C-ABI v2 Interop & Live Physical Telemetry (`nvSTFix v0.5.4+`, backward-compatible with v1):**
+  - Queries `shimActive`, `streamline214Active`, `dlssgActive`, `dlssgRetainActive`, `uiRecompositionActive`, and fresh NVML `physUsed`/`physTotal`/`physFree`/`demoted` telemetry lock-free every 100 ms.
+  - Reports live `nvSTFix(v2) phys=... free=... demoted=... uiRecomp=...` metrics directly in `STQC.log`.
+  - Automatically stays in standalone mode if `nvSTFix.dll` is present on a non-NVIDIA GPU (`shimActive = false`).
+- **Zero-Conflict Handoffs when `nvSTFix` is Active:**
+  - **`iKeepUpscalerInMenus = 2 (Auto)`:** Delegates DLSS/DLSS-G menu retention cleanly to `nvSTFix` (`bTempMenusCanDisableUpscalers = 1`, logged as `auto:nvSTFix`), while keeping `auto:ON` active for FSR2/FSR3/XeSS/OptiScaler and standalone setups.
+  - **`FG Damper` (`PollFgDamper`):** Disabled for DLSS-G when `nvSTFix` is active (since `nvSTFix` retains DLSS-G resources across menus); in all modes (including FSR3-FG and standalone), **never throttles texture eviction (`uiMinimumDecreasePerIterationScreenSize`)**, only softens uploads (`+34 MB/iter`), and immediately bypasses under `engState=3`, Watchdog relief, or high VRAM pressure.
+  - **Redundant Hook Pass-Through:** Passes `Hook_ReleaseStreamlineViewport` (`0x142A6EE90`) directly through without synchronous `FlushQueues(0x7)` when `nvSTFix` is active, and skips `BoostHotSlabsResidencySEH()` (eliminating periodic `slMapLock` spinlock contention on the render thread) when `nvSTFix` manages D3D12 residency.
+- **Anti-Fragmentation Watchdog & Preventive Pressure Calibration under `nvSTFix`:**
+  - Replaces aggressive `+2 -> +3` panic jumps under `nvSTFix` physical clamp with a gentle **`+1 -> +2` cap** (with API v2 `demotedMiB` awareness) so `GlobalGpuMemoryManager` (`gm`) slabs never shatter/fragment under transient spikes.
+  - Lowers preventive `highPressure` (`>= 92%` / `budget - 192 MB` / `demoted >= 128 MiB`), 3rd-person reach clamp (`>= 90%`, relax `<= 84%`), and `MenuDecayFix` yield thresholds (`88%` 3D preview / `94%` PauseMenu / `engState=3`) so Hero 2K promotion, `smoothHold`, 3P `1.25x` reach, and menu preservation step back smoothly *before* hitting the physical VRAM cliff.
+  - Prevents `MenuLagSink` from re-arming `g_menuDecayCooldownFlag` while `MenuDecayFix` is already yielding.
+  - Tightens `Instant DXGI Budget Sync` `realUsage` freshness under `nvSTFix` (`100 ms` poll, `<= 150 ms` injection window, refreshed on menu close) so stale post-menu usage spikes never linger.
+
 ## v3.3.6
 
 ### VRAM Conservation, Close-Up-Safe Mesh Guard, Smooth Distance Reach & nvSTFix Interop
