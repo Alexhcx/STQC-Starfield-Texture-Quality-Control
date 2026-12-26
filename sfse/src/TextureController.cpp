@@ -80,6 +80,15 @@ namespace STQC
 		p.degradeScreenSize    = { 0.10f, 0.05f, 0.025f, 0.0125f };
 		p.lodDegradeDistance   = { 12.5f, 25.0f, 50.0f, 100.0f };
 
+		// v3.3.8: Streaming speed and VRAM budget policy respect Bethesda's exact vanilla
+		// defaults across all presets unless explicitly overridden via STQC.ini (INI-only).
+		p.maxIncreasePerIterMB   = 34;
+		p.minDecreasePerIterMB   = 34;
+		p.ignoreGPUBudget        = false;
+		p.minimumFreeBudgetMB    = 128;
+		p.underBudgetThresholdMB = 512;
+		p.upgradeTargetPercent   = 0.65f;
+
 		switch (std::clamp(a_settings.textureQuality, 0, 5)) {
 		case 0:  // Dynamic (Vanilla Bethesda defaults verified from Starfield.exe v1.16.244)
 			p.presetName              = "Dynamic (Vanilla)";
@@ -88,12 +97,6 @@ namespace STQC
 			p.defaultDegradeLevel     = 3;
 			p.smartCapTier            = -1;
 			p.degradeOffset           = 0;
-			p.maxIncreasePerIterMB    = 34;
-			p.minDecreasePerIterMB    = 34;
-			p.ignoreGPUBudget         = false;
-			p.minimumFreeBudgetMB     = 128;
-			p.underBudgetThresholdMB  = 512;
-			p.upgradeTargetPercent    = 0.65f;
 			break;
 
 		case 1:  // Very Low (512px Smart Cap / 4 GB VRAM) — caps >512px to 512px, keeps signage/hero at 1K
@@ -108,12 +111,6 @@ namespace STQC
 			if (!hooksActive) {
 				p.degradeScreenSize = { 10.0f, 10.0f, 10.0f, 0.08f };
 			}
-			p.maxIncreasePerIterMB   = 48;
-			p.minDecreasePerIterMB   = 512;
-			p.ignoreGPUBudget        = false;
-			p.minimumFreeBudgetMB    = 1024;
-			p.underBudgetThresholdMB = 1536;
-			p.upgradeTargetPercent   = 0.72f;
 			break;
 
 		case 2:  // Low (1K Smart Cap / 6-8 GB VRAM) [Default] — caps >1K to 1K, keeps <=1K native Mip 0 & Hero 2K
@@ -129,12 +126,6 @@ namespace STQC
 			if (!hooksActive) {
 				p.degradeScreenSize = { 10.0f, 10.0f, 0.08f, 0.03f };
 			}
-			p.maxIncreasePerIterMB   = 64;
-			p.minDecreasePerIterMB   = 512;
-			p.ignoreGPUBudget        = false;
-			p.minimumFreeBudgetMB    = 768;
-			p.underBudgetThresholdMB = 1280;
-			p.upgradeTargetPercent   = 0.78f;
 			break;
 
 		case 3:  // Medium (2K Smart Cap / 8 GB VRAM) — caps ONLY 4K->2K, keeps <=2K native Mip 0
@@ -147,14 +138,6 @@ namespace STQC
 			if (!hooksActive) {
 				p.degradeScreenSize = { 10.0f, 0.05f, 0.025f, 0.0125f };
 			}
-			// Moderate upload rate (+48 MB/iter) prevents +384 MB D3D12 staging bursts into Shared RAM
-			// when upgrading thousands of 512px/1K textures to 2K on 8 GB GPUs.
-			p.maxIncreasePerIterMB   = 48;
-			p.minDecreasePerIterMB   = 512;
-			p.ignoreGPUBudget        = false;
-			p.minimumFreeBudgetMB    = 768;
-			p.underBudgetThresholdMB = 1280;
-			p.upgradeTargetPercent   = 0.78f;
 			break;
 
 		case 4:  // High (4K Safe / 10-12 GB VRAM) — uniform 0 mip offset (full mip0 close-up)
@@ -164,12 +147,6 @@ namespace STQC
 			p.defaultDegradeLevel     = 0;
 			p.smartCapTier            = -1;
 			p.degradeOffset           = 0;
-			p.maxIncreasePerIterMB    = 256;
-			p.minDecreasePerIterMB    = 512;
-			p.ignoreGPUBudget         = false;
-			p.minimumFreeBudgetMB     = 384;
-			p.underBudgetThresholdMB  = 896;
-			p.upgradeTargetPercent    = 0.85f;
 			break;
 
 		case 5:  // Ultra (4K+ Sharper Mid-Range / 16 GB+ Safe) — uniform -1 mip offset + 2x reach, DXGI-bounded
@@ -182,19 +159,12 @@ namespace STQC
 			// Expanded screen-size curve (2x-2.5x further full/mid-res reach) so 16-20 GB GPUs
 			// fill 14-18 GB with sharper distant/mid-range textures while strictly obeying DXGI budget.
 			p.degradeScreenSize       = { 0.05f, 0.025f, 0.0125f, 0.005f };
-			p.maxIncreasePerIterMB    = 256;  // Smooth city streaming (no +512 MB bursts in Akila/New Atlantis)
-			p.minDecreasePerIterMB    = 512;  // Rapid eviction to absorb 4K menu spikes cleanly
-			p.ignoreGPUBudget         = false;
-			p.minimumFreeBudgetMB     = 384;
-			p.underBudgetThresholdMB  = 640;
-			p.upgradeTargetPercent    = 0.90f;
 			break;
 		}
 
-		// 2. Streaming Speed manual override (0 = Auto from preset)
-		// NOTE (v1.2.1): Fast/VeryFast/Instant keep rapid eviction (512 MB/iter) so VRAM
-		// pressure spikes from opening/closing menus clear in <1s instead of stalling at 1 FPS.
+		// 2. Streaming Speed INI-only override (0 / 1 = Vanilla 34/34 MB/iter, 2.0 ms)
 		switch (std::clamp(a_settings.streamingSpeed, 0, 4)) {
+		case 0:
 		case 1:
 			p.maxIncreasePerIterMB = 34;
 			p.minDecreasePerIterMB = 34;
@@ -211,12 +181,11 @@ namespace STQC
 			p.maxIncreasePerIterMB = 512;
 			p.minDecreasePerIterMB = 512;
 			break;
-		case 0:
 		default:
 			break;
 		}
 
-		// 3. VRAM Budget Policy manual override (0 = Auto from preset)
+		// 3. VRAM Budget Policy INI-only override (0 = Vanilla 128/512 MB, 0.65)
 		// NOTE (v2.1): High VRAM (16 GB+ Safe) bridges Aggressive (10-12 GB) and Ignore Limit (24 GB+):
 		// it expands the screen-size curve for 2x-2.5x further full-res reach so 16-20 GB GPUs actually
 		// utilize 14-18 GB of VRAM while strictly obeying DXGI budget (never overflowing into 30 FPS / hitches).
@@ -341,14 +310,17 @@ namespace STQC
 		} else {
 			p.minimumTextureGpuSizeBytes = 65536u;   // 64 KB floor (~256px) for 4-8 GB Conservative/Safe
 		}
-		const std::int32_t ddsCacheMode = std::clamp(a_settings.looseDdsStagingCache, 0, 2);
-		const bool         tightVram    = p.minimumFreeBudgetMB >= 768u;
+		const std::int32_t  ddsCacheMode    = std::clamp(a_settings.looseDdsStagingCache, 0, 2);
+		const std::uint64_t dedicatedVramMB = EngineHooks::GetDedicatedVramMB();
+		const bool          tightVram       =
+			p.minimumFreeBudgetMB >= 768u ||
+			(dedicatedVramMB > 0 && dedicatedVramMB <= 8704ULL);
 		if (ddsCacheMode == 1) {
 			p.cacheStagingBuffer = false;
 		} else if (ddsCacheMode == 2) {
 			p.cacheStagingBuffer = true;
 		} else {
-			// Auto: free CPU staging buffers after upload on 4-8 GB VRAM policies or <24 GB RAM
+			// Auto: free CPU staging buffers after upload on <=8 GB GPUs, tight VRAM policies, or <24 GB RAM
 			// (saves GBs of Private RAM for heavy loose .dds modlists; reloads cleanly from SSD).
 			const bool hasAbundantRam = EngineHooks::GetTotalSystemRamMB() >= 24576ULL;
 			p.cacheStagingBuffer      = hasAbundantRam && !tightVram;
@@ -356,18 +328,13 @@ namespace STQC
 
 		// v3.3.1-streamline: Native interop with nvSTFix v0.4.6+.
 		// When nvSTFix actively clamps Starfield's DXGI Local Budget to physical free VRAM
-		// (already subtracting OS/DWM overhead + physical reserve, e.g. 850 MiB), Starfield's
-		// TextureStreamer sees a physical-safe ceiling directly. Stacking STQC's unclamped DXGI
-		// margins (768/1280 MiB) on top would double-subtract ~2 GB and pin engState=3 (OVER_BUDGET),
-		// crushing textures to 512px/256px regardless of manual quality presets. Tighten margins to
-		// physical-clamped values (128/192 MiB, or 256/384 MiB on Conservative/Very Low) AFTER
-		// computing minimumTextureGpuSizeBytes and cacheStagingBuffer above.
+		// (already subtracting OS/DWM overhead + physical reserve), Starfield's TextureStreamer
+		// sees a physical-safe ceiling directly. Sync underBudgetThresholdMB to 192 MiB
+		// (matching nvSTFix's iTextureUnderBudgetThresholdMiB) and clamp any manual Conservative/Safe
+		// INI overrides so they never double-subtract VRAM.
 		const auto nvst = EngineHooks::GetCachedNvSTFixInterop();
 		if (nvst.physicalClampActive && !p.ignoreGPUBudget) {
-			const bool conservativePolicy =
-				(a_settings.vramPolicy == 1) ||
-				(a_settings.vramPolicy == 0 && a_settings.textureQuality == 1);
-			if (conservativePolicy) {
+			if (a_settings.vramPolicy == 1) {
 				p.minimumFreeBudgetMB    = std::min<std::uint32_t>(p.minimumFreeBudgetMB, 256u);
 				p.underBudgetThresholdMB = std::min<std::uint32_t>(p.underBudgetThresholdMB, 384u);
 			} else {

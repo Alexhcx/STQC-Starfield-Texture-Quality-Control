@@ -140,10 +140,12 @@ namespace STQC
 		// 0=Vanilla, 1=VeryLow(512), 2=Low(1K/6-8GB default), 3=Medium(2K/8GB), 4=High(4KSafe), 5=Ultra(4K+Mid)
 		std::int32_t textureQuality{ 2 };
 
-		// 0=Auto (Low +64/-512, Medium +48/-512 MB/iter), 1=34 MB, 2=128/512 MB, 3=256/512 MB, 4=512 MB
+		// INI-only (not in Gameplay Options):
+		// 0=Vanilla(34MB/2.0ms, Default), 1=Vanilla(34MB), 2=Fast(128/512MB), 3=VeryFast(256/512MB), 4=Instant(512MB)
 		std::int32_t streamingSpeed{ 0 };
 
-		// 0=Auto, 1=Conservative(4-6GB), 2=Safe(8GB), 3=Aggressive(10-12GB), 4=HighVRAM(16GB+ Safe), 5=IgnoreLimit(24GB+/Unsafe)
+		// INI-only (not in Gameplay Options):
+		// 0=Vanilla(128/512MB, Default; 128/192MB with nvSTFix), 1=Conservative(4-6GB), 2=Safe(8GB), 3=Aggressive(10-12GB), 4=HighVRAM(16GB+ Safe), 5=IgnoreLimit(24GB+/Unsafe)
 		std::int32_t vramPolicy{ 0 };
 
 		// 0=Soft(+0.50), 1=Default(0.00), 2=Sharp(-0.25, 8GB default), 3=VerySharp(-0.50), 4=Max(-0.75)
