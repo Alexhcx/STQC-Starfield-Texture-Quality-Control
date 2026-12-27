@@ -527,10 +527,13 @@ namespace STQC
 		std::mutex                      g_menuMutex;
 		std::unordered_set<std::string> g_openPauseMenus;
 		std::atomic<bool>               g_isMenuPaused{ false };
+		std::atomic<bool>               g_isPauseOnlyMenuOpen{ false };
 		std::atomic<bool>               g_is3DPreviewMenuOpen{ false };
+		std::atomic<bool>               g_isPhotoModeOpen{ false };
 		std::atomic<bool>               g_isLoadingMenuOpen{ false };
 		std::atomic<bool>               g_isMainMenuOpen{ false };
 		std::atomic<std::uint64_t>      g_resumeAtTickMs{ 0 };
+		std::atomic<std::uint64_t>      g_pauseOnlyCooldownUntilMs{ 0 };
 		std::atomic<std::uint64_t>      g_skippedTicks{ 0 };
 		std::uint64_t                   g_menuDecaySessionStart{ 0 };
 		std::atomic<std::uint64_t>      g_lastTickMs{ 0 };
@@ -4794,20 +4797,43 @@ namespace STQC
 
 		[[nodiscard]] bool ShouldPauseStreamer() noexcept
 		{
-			// When the surgical SortLODs texture-decay hook is active, NEVER pause ScreenSizeBasedLOD!
-			// World textures keep their pre-menu screenSize while 3D menu previews (spacesuits,
-			// planets, weapons, ships) continue upgrading smoothly to full resolution.
-			if (g_menuDecayHookInstalled.load(std::memory_order_acquire)) {
-				return false;
-			}
 			if (!g_menuLagFixEnabled.load(std::memory_order_relaxed)) {
 				return false;
 			}
-			// Fallback legacy PauseMenu full-pause: never pause when VRAM is >=90% of DXGI budget
-			// or while VRAM Watchdog panic relief is active, so textures can evict immediately.
-			if (g_vramHighPressure.load(std::memory_order_acquire)) {
+			// Never pause during LoadingMenu, MainMenu, PhotoMode, Emergency Purge, or under
+			// VRAM pressure/panic/yield so eviction and scene transitions always run unimpeded.
+			if (g_isLoadingMenuOpen.load(std::memory_order_acquire) ||
+			    g_isMainMenuOpen.load(std::memory_order_acquire) ||
+			    g_isPhotoModeOpen.load(std::memory_order_acquire) ||
+			    g_purgeActive.load(std::memory_order_acquire) ||
+			    g_vramHighPressure.load(std::memory_order_acquire) ||
+			    g_menuDecayYielding.load(std::memory_order_acquire) ||
+			    g_panicBoost.load(std::memory_order_relaxed) > 0) {
 				return false;
 			}
+			// When the surgical SortLODs texture-decay hook is active, NEVER pause 3D preview
+			// menus (Inventory, Data, Container, Barter, ShipBuilder, Chargen, Map, etc.) so
+			// 3D previews continue upgrading smoothly to full resolution.
+			// However, DO pause ScreenSizeBasedLOD during pure PauseMenu (ESC / System /
+			// Settings) and its brief post-close cooldown: PauseMenu has no 3D previews and
+			// temporarily disables DLSS/upscalers (e.g. 1280x800 -> 2560x1600), which otherwise
+			// causes ScreenSizeBasedLOD to see 4x pixels behind the blurred menu and promote
+			// ~1,000 world textures + meshes (+500-600 MiB VRAM spike) that immediately evict
+			// again once the menu closes.
+			if (g_menuDecayHookInstalled.load(std::memory_order_acquire)) {
+				if (g_isPauseOnlyMenuOpen.load(std::memory_order_acquire)) {
+					return true;
+				}
+				const auto pauseCooldownUntil = g_pauseOnlyCooldownUntilMs.load(std::memory_order_acquire);
+				if (pauseCooldownUntil != 0) {
+					if (NowMs() < pauseCooldownUntil) {
+						return true;
+					}
+					g_pauseOnlyCooldownUntilMs.store(0, std::memory_order_release);
+				}
+				return false;
+			}
+			// Fallback legacy PauseMenu full-pause (used only if surgical SortLODs hook didn't match).
 			if (g_isMenuPaused.load(std::memory_order_acquire)) {
 				return true;
 			}
@@ -4937,10 +4963,23 @@ namespace STQC
 				const std::string_view name{ rawName };
 				if (name == "LoadingMenu"sv) {
 					g_isLoadingMenuOpen.store(a_event.opening, std::memory_order_release);
+					if (a_event.opening) {
+						g_pauseOnlyCooldownUntilMs.store(0, std::memory_order_release);
+					}
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				if (name == "MainMenu"sv) {
 					g_isMainMenuOpen.store(a_event.opening, std::memory_order_release);
+					if (a_event.opening) {
+						g_pauseOnlyCooldownUntilMs.store(0, std::memory_order_release);
+					}
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				if (name == "PhotoModeMenu"sv) {
+					g_isPhotoModeOpen.store(a_event.opening, std::memory_order_release);
+					if (a_event.opening) {
+						g_pauseOnlyCooldownUntilMs.store(0, std::memory_order_release);
+					}
 					return RE::BSEventNotifyControl::kContinue;
 				}
 
@@ -4959,10 +4998,13 @@ namespace STQC
 					g_openPauseMenus.emplace(name);
 					g_lastOpenedMenuName.assign(name);
 					g_isMenuPaused.store(true, std::memory_order_release);
+					const bool pauseOnly = (g_openPauseMenus.size() == 1u) && (g_openPauseMenus.count("PauseMenu") != 0u);
+					g_isPauseOnlyMenuOpen.store(pauseOnly, std::memory_order_release);
 					if (IsHeavy3DPreviewMenu(name)) {
 						g_is3DPreviewMenuOpen.store(true, std::memory_order_release);
 					}
 					g_resumeAtTickMs.store(0, std::memory_order_release);
+					g_pauseOnlyCooldownUntilMs.store(0, std::memory_order_release);
 					if (surgical && enabled) {
 						g_menuDecayCooldownFlag = yielding ? 0 : 1;
 					}
@@ -4975,6 +5017,14 @@ namespace STQC
 								if (yielding) {
 									REX::DEBUG(
 										"STQC: MenuDecayFix bypassed while yielding under VRAM pressure (opened '{}' | local={}/{} MB ({}%), shared={} MB).",
+										name,
+										vram.localUsageMB,
+										vram.localBudgetMB,
+										vram.localPct,
+										vram.nonLocalUsageMB);
+								} else if (pauseOnly) {
+									REX::DEBUG(
+										"STQC: MenuDecayFix paused ScreenSizeBasedLOD during '{}' (blocking upscaler-off native-res texture/mesh upgrades | local={}/{} MB ({}%), shared={} MB).",
 										name,
 										vram.localUsageMB,
 										vram.localBudgetMB,
@@ -5001,7 +5051,10 @@ namespace STQC
 						}
 					}
 				} else {
+					const bool wasPauseOnly = g_isPauseOnlyMenuOpen.load(std::memory_order_relaxed);
 					g_openPauseMenus.erase(std::string{ name });
+					const bool pauseOnly = (g_openPauseMenus.size() == 1u) && (g_openPauseMenus.count("PauseMenu") != 0u);
+					g_isPauseOnlyMenuOpen.store(pauseOnly, std::memory_order_release);
 					bool any3DPreview = false;
 					for (const auto& openName : g_openPauseMenus) {
 						if (IsHeavy3DPreviewMenu(openName)) {
@@ -5013,12 +5066,19 @@ namespace STQC
 					if (g_openPauseMenus.empty()) {
 						const auto cooldown = g_menuCooldownMs.load(std::memory_order_relaxed);
 						if (cooldown > 0 && !yielding) {
-							g_resumeAtTickMs.store(NowMs() + cooldown, std::memory_order_release);
+							const auto untilMs = NowMs() + cooldown;
+							g_resumeAtTickMs.store(untilMs, std::memory_order_release);
 							if (surgical && enabled) {
 								g_menuDecayCooldownFlag = 1;
+								if (wasPauseOnly && name == "PauseMenu"sv) {
+									g_pauseOnlyCooldownUntilMs.store(untilMs, std::memory_order_release);
+								} else {
+									g_pauseOnlyCooldownUntilMs.store(0, std::memory_order_release);
+								}
 							}
 						} else {
 							g_resumeAtTickMs.store(0, std::memory_order_release);
+							g_pauseOnlyCooldownUntilMs.store(0, std::memory_order_release);
 							g_menuDecayCooldownFlag = 0;
 						}
 						g_isMenuPaused.store(false, std::memory_order_release);
@@ -5041,10 +5101,12 @@ namespace STQC
 						if (dbg && enabled) {
 							if (surgical) {
 								const auto preserved = ReadMenuDecayPreservedCount() - g_menuDecaySessionStart;
+								const auto skipped   = g_skippedTicks.load(std::memory_order_relaxed);
 								REX::DEBUG(
-									"STQC: MenuDecayFix releasing guard after {} ms cooldown (closed '{}', preserved {} checks | local={}/{} MB ({}%), shared={} MB).",
+									"STQC: MenuDecayFix releasing guard after {} ms cooldown (closed '{}', skipped {} ticks, preserved {} checks | local={}/{} MB ({}%), shared={} MB).",
 									yielding ? 0u : cooldown,
 									name,
+									skipped,
 									preserved,
 									vram.localUsageMB,
 									vram.localBudgetMB,
@@ -6607,9 +6669,12 @@ namespace STQC
 		std::scoped_lock lock{ g_menuMutex };
 		g_openPauseMenus.clear();
 		g_isMenuPaused.store(false, std::memory_order_release);
+		g_isPauseOnlyMenuOpen.store(false, std::memory_order_release);
 		g_is3DPreviewMenuOpen.store(false, std::memory_order_release);
+		g_isPhotoModeOpen.store(false, std::memory_order_release);
 		g_isMainMenuOpen.store(false, std::memory_order_release);
 		g_resumeAtTickMs.store(0, std::memory_order_release);
+		g_pauseOnlyCooldownUntilMs.store(0, std::memory_order_release);
 		g_menuDecayCooldownFlag = 0;
 	}
 
