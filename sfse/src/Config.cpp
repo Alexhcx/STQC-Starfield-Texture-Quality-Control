@@ -338,6 +338,34 @@ namespace STQC
 					} else if (key == "idistancereach") {
 						loaded.distanceReach = ParseInt(val, loaded.distanceReach, 0, 6);
 					}
+				} else if (section == "heaptuner") {
+					if (key == "benableheaptuner") {
+						loaded.heapTuner.enabled = ParseBool(val, loaded.heapTuner.enabled);
+					} else if (key == "ienabletinytexturespool") {
+						loaded.heapTuner.enableTinyTexturesPool = ParseInt(val, loaded.heapTuner.enableTinyTexturesPool, -1, 1);
+					} else if (key == "igeneraltextureslabmb") {
+						loaded.heapTuner.generalTextureSlabMB = static_cast<std::uint32_t>(ParseInt(val, static_cast<std::int32_t>(loaded.heapTuner.generalTextureSlabMB), 0, 252));
+					} else if (key == "istreamedtextureslabmb") {
+						loaded.heapTuner.streamedTextureSlabMB = static_cast<std::uint32_t>(ParseInt(val, static_cast<std::int32_t>(loaded.heapTuner.streamedTextureSlabMB), 0, 252));
+					} else if (key == "itinytextureslabmb") {
+						loaded.heapTuner.tinyTextureSlabMB = static_cast<std::uint32_t>(ParseInt(val, static_cast<std::int32_t>(loaded.heapTuner.tinyTextureSlabMB), 0, 252));
+					} else if (key == "ibufferslabmb") {
+						loaded.heapTuner.bufferSlabMB = static_cast<std::uint32_t>(ParseInt(val, static_cast<std::int32_t>(loaded.heapTuner.bufferSlabMB), 0, 252));
+					} else if (key == "iuploadbufferslabmb") {
+						loaded.heapTuner.uploadBufferSlabMB = static_cast<std::uint32_t>(ParseInt(val, static_cast<std::int32_t>(loaded.heapTuner.uploadBufferSlabMB), 0, 252));
+					} else if (key == "iuploadtextureslabmb") {
+						loaded.heapTuner.uploadTextureSlabMB = static_cast<std::uint32_t>(ParseInt(val, static_cast<std::int32_t>(loaded.heapTuner.uploadTextureSlabMB), 0, 252));
+					} else if (key == "id3d12mablockmb") {
+						loaded.heapTuner.d3d12maBlockMB = static_cast<std::uint32_t>(ParseInt(val, static_cast<std::int32_t>(loaded.heapTuner.d3d12maBlockMB), 0, 256));
+					} else if (key == "irendergraphpagemb") {
+						loaded.heapTuner.renderGraphPageMB = static_cast<std::uint32_t>(ParseInt(val, static_cast<std::int32_t>(loaded.heapTuner.renderGraphPageMB), 0, 256));
+					}
+				} else if (section == "reflections") {
+					if (key == "ireflectionproberesolution") {
+						loaded.heapTuner.reflectionProbeResolution = static_cast<std::uint32_t>(ParseInt(val, static_cast<std::int32_t>(loaded.heapTuner.reflectionProbeResolution), 0, 256));
+					} else if (key == "ireflectionprobearraysize") {
+						loaded.heapTuner.reflectionProbeArraySize = static_cast<std::uint32_t>(ParseInt(val, static_cast<std::int32_t>(loaded.heapTuner.reflectionProbeArraySize), 0, 32));
+					}
 				}
 			}
 			if (!in.bad()) {
@@ -470,7 +498,33 @@ namespace STQC
 		    << "; Bypass preset caps and offsets for 4K+ textures (0=Off, 1=Space only, 2=Always)\n"
 		    << "iLargeTextureOverride = " << snap.largeTextureOverride << "\n"
 		    << "; Texture distance reach (0=Auto/Preset, 1=UltraNear 0.35x, 2=VeryNear 0.50x, 3=Near 0.65x, 4=Balanced 1.0x, 5=Far 1.5x, 6=UltraFar 2.0x)\n"
-		    << "iDistanceReach = " << snap.distanceReach << "\n";
+		    << "iDistanceReach = " << snap.distanceReach << "\n\n"
+		    << "[HeapTuner]\n"
+		    << "; D3D12 Heap Slab & Fragmentation Optimizer (0% visual loss; works on NVIDIA, AMD, and Intel GPUs).\n"
+		    << "; Set bEnableHeapTuner = 0 to revert all D3D12 heap sizes to vanilla.\n"
+		    << "bEnableHeapTuner = " << (snap.heapTuner.enabled ? 1 : 0) << "\n"
+		    << "; Enable Starfield's hidden tiny textures pool (<=64 KB textures in 8 MiB slabs; -1=Game INI, 0=Off, 1=On [Default])\n"
+		    << "iEnableTinyTexturesPool = " << snap.heapTuner.enableTinyTexturesPool << "\n"
+		    << "; Placed-resource heap slab sizes in MiB (0 = leave vanilla untouched; textures must be multiples of 4 MiB):\n"
+		    << "; Vanilla defaults: GeneralTex=64, StreamedTex=64, TinyTex=8, Buffer=64, D3D12MA=64, RenderGraph=128\n"
+		    << "iGeneralTextureSlabMB = " << snap.heapTuner.generalTextureSlabMB << "\n"
+		    << "iStreamedTextureSlabMB = " << snap.heapTuner.streamedTextureSlabMB << "\n"
+		    << "iTinyTextureSlabMB = " << snap.heapTuner.tinyTextureSlabMB << "\n"
+		    << "iBufferSlabMB = " << snap.heapTuner.bufferSlabMB << "\n"
+		    << "iD3D12MABlockMB = " << snap.heapTuner.d3d12maBlockMB << "\n"
+		    << "iRenderGraphPageMB = " << snap.heapTuner.renderGraphPageMB << "\n"
+		    << "; Optional system-RAM upload heap tuning (0 = keep vanilla 64 MiB)\n"
+		    << "iUploadBufferSlabMB = " << snap.heapTuner.uploadBufferSlabMB << "\n"
+		    << "iUploadTextureSlabMB = " << snap.heapTuner.uploadTextureSlabMB << "\n\n"
+		    << "[Reflections]\n"
+		    << "; Dynamic Reflection Probe Cubemap Cache (397.1 MiB fixed VRAM at Ultra 256px x 32 probes).\n"
+		    << "; Independent from [HeapTuner]: set BOTH to 0 for 100% vanilla reflections while keeping all heap savings.\n"
+		    << "; Presets to test:\n"
+		    << ";   Balanced [Default] (~298 MiB saved, all 32 probes): iReflectionProbeResolution = 128, iReflectionProbeArraySize = 0\n"
+		    << ";   Ultra Sharp (~195 MiB saved, 16 nearest probes):    iReflectionProbeResolution = 256, iReflectionProbeArraySize = 16\n"
+		    << ";   Vanilla (0 MiB saved):                              iReflectionProbeResolution = 0,   iReflectionProbeArraySize = 0\n"
+		    << "iReflectionProbeResolution = " << snap.heapTuner.reflectionProbeResolution << "\n"
+		    << "iReflectionProbeArraySize = " << snap.heapTuner.reflectionProbeArraySize << "\n";
 
 		out.close();
 		if (!out.good()) {

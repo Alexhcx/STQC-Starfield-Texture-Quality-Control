@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include "HeapTuner.h"
+
 namespace STQC
 {
 	struct Settings
@@ -157,6 +159,10 @@ namespace STQC
 		// v3.3 Distance / Reach Multiplier:
 		// 0=Auto/Preset, 1=UltraNear(0.35x), 2=VeryNear(0.50x), 3=Near(0.65x), 4=Balanced(1.0x), 5=Far(1.5x), 6=UltraFar(2.0x)
 		std::int32_t distanceReach{ 0 };
+
+		// v3.4.0 D3D12 Heap Slab & Reflection Probe VRAM Tuner ([HeapTuner] and [Reflections] in STQC.ini).
+		// Self-contained subsystem; every option is independently configurable or disableable via INI.
+		HeapTuner::Options heapTuner{};
 	};
 
 	class Config

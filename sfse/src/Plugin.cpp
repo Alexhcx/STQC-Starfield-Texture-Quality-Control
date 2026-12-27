@@ -18,6 +18,7 @@
 
 #include "Config.h"
 #include "EngineHooks.h"
+#include "HeapTuner.h"
 #include "PapyrusBridge.h"
 #include "TextureController.h"
 #include "Version.h"
@@ -39,6 +40,24 @@ SFSE_PLUGIN_VERSION = []() noexcept {
 
 namespace
 {
+	void HeapTunerLogBridge(int a_level, const char* a_msg)
+	{
+		if (!a_msg) {
+			return;
+		}
+		switch (a_level) {
+		case 1:
+			REX::WARN("{}", a_msg);
+			break;
+		case 2:
+			REX::ERROR("{}", a_msg);
+			break;
+		default:
+			REX::INFO("{}", a_msg);
+			break;
+		}
+	}
+
 	class QuitSink final : public RE::BSTEventSink<RE::PauseMenu_QuitToDesktop>
 	{
 	public:
@@ -159,6 +178,8 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 	const auto settings = cfg.GetSnapshot();
 	spdlog::set_level(settings.debugLog ? spdlog::level::debug : spdlog::level::info);
 	if (settings.enabled) {
+		STQC::HeapTuner::SetLogCallback(&HeapTunerLogBridge);
+		STQC::HeapTuner::Install(settings.heapTuner);
 		STQC::EngineHooks::Install();
 	}
 	return true;
