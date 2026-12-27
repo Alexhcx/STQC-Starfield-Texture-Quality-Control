@@ -507,6 +507,7 @@ namespace STQC
 		    << "iEnableTinyTexturesPool = " << snap.heapTuner.enableTinyTexturesPool << "\n"
 		    << "; Placed-resource heap slab sizes in MiB (0 = leave vanilla untouched; textures must be multiples of 4 MiB):\n"
 		    << "; Vanilla defaults: GeneralTex=64, StreamedTex=64, TinyTex=8, Buffer=64, D3D12MA=64, RenderGraph=128\n"
+		    << "; 3-tier texture sizing: Tiny=8 (<=64 KB), Streamed=16 (<=2K & 4K BC1/BC4), General=48 (4K/8K fallback + 12 GB overflow)\n"
 		    << "iGeneralTextureSlabMB = " << snap.heapTuner.generalTextureSlabMB << "\n"
 		    << "iStreamedTextureSlabMB = " << snap.heapTuner.streamedTextureSlabMB << "\n"
 		    << "iTinyTextureSlabMB = " << snap.heapTuner.tinyTextureSlabMB << "\n"
