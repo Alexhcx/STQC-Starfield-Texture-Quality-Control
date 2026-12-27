@@ -137,12 +137,17 @@ target_precompile_headers(commonlibsf PRIVATE
 set(STQC_SOURCES
     src/Config.cpp
     src/EngineHooks.cpp
+    src/HeapTuner.cpp
     src/PapyrusBridge.cpp
     src/Plugin.cpp
     src/TextureController.cpp
 )
 
 add_library(STQC SHARED ${STQC_SOURCES})
+set_source_files_properties(
+    src/HeapTuner.cpp
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+)
 target_include_directories(STQC PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )

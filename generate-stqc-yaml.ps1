@@ -3,7 +3,7 @@
     Generates the minimal, zero-conflict STQC (Starfield Texture Quality Control) ESM YAML tree:
       - Zero vanilla overrides (Light Master + Localized)
       - 1 localized Gameplay Options Group (STQC_GPOG_Main)
-      - 6 localized Gameplay Options (EN + PT-BR + RU + all official Starfield locales),
+      - 4 localized Gameplay Options (EN + PT-BR + RU + all official Starfield locales),
         pre-configured with safe 6-8 GB VRAM defaults (Low 1K)
       - 1 localized DLL-missing warning message
       - 1 ultra-thin StartGameEnabled Bridge Quest with Player ReferenceAlias
@@ -177,8 +177,6 @@ Options:
   MutagenObjectType: GameplayOptionsGroupLeaf
   GameplayOptions:
   - 000801:$modKey
-  - 000802:$modKey
-  - 000803:$modKey
   - 000804:$modKey
   - 000805:$modKey
   - 000806:$modKey
@@ -257,140 +255,8 @@ Write-GameplayOption `
     )
 
 # ---------------------------------------------------------------------------
-# 4. Gameplay Option 2: Streaming Speed (000802)
-#    Default = 0 (AUTO — Low +64/-512, Medium +48/-512 MB/iter)
-# ---------------------------------------------------------------------------
-Write-GameplayOption `
-    -FormIdHex "000802" `
-    -EditorId "STQC_Opt_StreamingSpeed" `
-    -NameEn "STQC: Texture Streaming Speed" `
-    -NamePt "STQC: Velocidade de Streaming" `
-    -NameRu "STQC: Скорость стриминга текстур" `
-    -DescHeaderEn "Sets how many megabytes of textures the streamer can load or evict per cycle (vanilla is 34 MB). AUTO uses +64 MB load / -512 MB fast eviction on the default 1K (6-8 GB) preset." `
-    -DescHeaderPt "Define quantos megabytes de textura o streamer pode carregar ou liberar por ciclo (vanilla usa 34 MB). Em AUTO, o padrão 1K (6-8 GB) usa +64 MB para subir e -512 MB de evacuação rápida." `
-    -DescHeaderRu "Задаёт объём текстур (в МБ), который стример может загрузить или выгрузить за цикл (в оригинале 34 МБ). В режиме АВТО профиль 1K (6–8 ГБ) использует +64 МБ на загрузку и -512 МБ на быструю выгрузку." `
-    -DefaultVal 0 `
-    -Choices @(
-        @{
-            Val    = 0
-            NameEn = "AUTO (FOLLOWS PRESET)"
-            NamePt = "AUTO (SEGUE O PRESET)"
-            NameRu = "АВТО (ПО ПРЕСЕТУ)"
-            DescEn = "Follows the active Texture Quality preset (+64/-512 MB on Low 1K, +48/-512 MB on Very Low and Medium, 34 MB on Vanilla, +256/-512 MB on High and Ultra)."
-            DescPt = "Segue o preset de qualidade ativo (+64/-512 MB no Baixo 1K, +48/-512 MB no Muito Baixo/Médio, 34 MB no Vanilla, +256/-512 MB no Alto e Ultra)."
-            DescRu = "Следует активному пресету (+64/-512 МБ для 1K, +48/-512 МБ для 512px/2K, 34 МБ для Ваниллы, +256/-512 МБ для Высокого и Ультра)."
-        },
-        @{
-            Val    = 1
-            NameEn = "VANILLA (34 MB/iter)"
-            NamePt = "VANILLA (34 MB/ciclo)"
-            NameRu = "ВАНИЛЛА (34 МБ/цикл)"
-            DescEn = "Original conservative streaming rate (34 MB/iter). Minimal PCIe load, slower texture pop-in."
-            DescPt = "Taxa conservadora original (34 MB/ciclo). Menor uso de banda PCIe, porém pop-in mais lento."
-            DescRu = "Оригинальная консервативная скорость (34 МБ/цикл). Минимальная нагрузка на PCIe, но медленная подгрузка текстур."
-        },
-        @{
-            Val    = 2
-            NameEn = "FAST (+128 / -512 MB/iter)"
-            NamePt = "RÁPIDO (+128 / -512 MB/ciclo)"
-            NameRu = "БЫСТРАЯ (+128 / -512 МБ/цикл)"
-            DescEn = "Balanced 8 GB speed (+128 MB load / -512 MB rapid VRAM eviction). Cuts pop-in nearly 4x and clears VRAM spikes in under a second."
-            DescPt = "Velocidade equilibrada para 8 GB (+128 MB subida / -512 MB evacuação rápida). Reduz pop-in em ~4x e alivia picos de VRAM em menos de 1 segundo."
-            DescRu = "Сбалансированная скорость для 8 ГБ (+128 МБ загрузка / -512 МБ быстрая очистка VRAM). Почти в 4 раза меньше подгрузки и мгновенное снятие пиков."
-        },
-        @{
-            Val    = 3
-            NameEn = "VERY FAST (+256 / -512 MB/iter)"
-            NamePt = "MUITO RÁPIDO (+256 / -512 MB/ciclo)"
-            NameRu = "ОЧЕНЬ БЫСТРАЯ (+256 / -512 МБ/цикл)"
-            DescEn = "High-speed streaming (+256 MB load / -512 MB eviction). Ideal for fast NVMe SSDs and 10-12 GB+ GPUs."
-            DescPt = "Streaming acelerado (+256 MB subida / -512 MB evacuação). Ideal para SSDs NVMe rápidos e GPUs de 10-12 GB+."
-            DescRu = "Ускоренный стриминг (+256 МБ загрузка / -512 МБ выгрузка). Идеально для быстрых NVMe SSD и видеокарт 10–12 ГБ+."
-        },
-        @{
-            Val    = 4
-            NameEn = "INSTANT (512 MB/iter)"
-            NamePt = "INSTANTÂNEO (512 MB/ciclo)"
-            NameRu = "МГНОВЕННАЯ (512 МБ/цикл)"
-            DescEn = "Maximum streaming throughput (512 MB/iter). Eliminates pop-in delay on high-end GPUs."
-            DescPt = "Taxa máxima de streaming (512 MB/ciclo). Elimina atraso de pop-in em GPUs topo de linha."
-            DescRu = "Максимальная пропускная способность (512 МБ/цикл). Устраняет задержки подгрузки на мощных видеокартах."
-        }
-    )
-
-# ---------------------------------------------------------------------------
-# 5. Gameplay Option 3: VRAM Budget Policy (000803)
-#    Default = 0 (AUTO — resolves to Safe 8 GB VRAM: 768 MB free / 1280 MB target)
-# ---------------------------------------------------------------------------
-Write-GameplayOption `
-    -FormIdHex "000803" `
-    -EditorId "STQC_Opt_VramPolicy" `
-    -NameEn "STQC: VRAM Budget Policy" `
-    -NamePt "STQC: Política de Orçamento de VRAM" `
-    -NameRu "STQC: Политика бюджета VRAM" `
-    -DescHeaderEn "Controls how much free VRAM headroom Starfield guards to absorb menu spikes and prevent DX12 WDDM 1 FPS paging. AUTO applies Safe 8 GB headroom (768 MB reserve / 1280 MB target) on the default preset." `
-    -DescHeaderPt "Controla quanta folga de VRAM o Starfield reserva para absorver picos de menu e evitar o bug de 1 FPS no DX12. Em AUTO, o padrão aplica margem Segura 8 GB (768 MB livre / 1280 MB alvo)." `
-    -DescHeaderRu "Задаёт запас свободной VRAM для сглаживания пиков при открытии меню и защиты от падения до 1 FPS в DX12. В режиме АВТО применяется безопасный запас для 8 ГБ (резерв 768 МБ / цель 1280 МБ)." `
-    -DefaultVal 0 `
-    -Choices @(
-        @{
-            Val    = 0
-            NameEn = "AUTO (FOLLOWS PRESET)"
-            NamePt = "AUTO (SEGUE O PRESET)"
-            NameRu = "АВТО (ПО ПРЕСЕТУ)"
-            DescEn = "Follows the active Texture Quality preset (Safe 768/1280 MB on Low/Medium, 384/896 MB on High, High VRAM 16 GB+ Safe on Ultra, Vanilla 128/512 MB on Dynamic)."
-            DescPt = "Segue o preset ativo (Segura 768/1280 MB no Baixo/Médio, 384/896 MB no Alto, Alta VRAM 16 GB+ Segura no Ultra, Vanilla 128/512 MB no Dinâmico)."
-            DescRu = "Следует активному пресету (Безопасная 768/1280 МБ для 1K/2K, 384/896 МБ для Высокого, Высокая VRAM 16 ГБ+ для Ультра, 128/512 МБ для Ваниллы)."
-        },
-        @{
-            Val    = 1
-            NameEn = "CONSERVATIVE (4-6 GB)"
-            NamePt = "CONSERVADORA (4-6 GB)"
-            NameRu = "КОНСЕРВАТИВНАЯ (4–6 ГБ)"
-            DescEn = "Maximum VRAM safety margin (1024 MB reserve / 1536 MB target). Best protection against stuttering on 4-6 GB GPUs or heavy 8 GB cities."
-            DescPt = "Margem máxima de segurança (1024 MB livre / 1536 MB alvo). Melhor proteção contra engasgos em GPUs de 4-6 GB ou cidades pesadas em 8 GB."
-            DescRu = "Максимальный запас безопасности (резерв 1024 МБ / цель 1536 МБ). Лучшая защита от фризов на картах 4–6 ГБ и в тяжёлых городах."
-        },
-        @{
-            Val    = 2
-            NameEn = "SAFE (8 GB VRAM)"
-            NamePt = "SEGURA (8 GB VRAM)"
-            NameRu = "БЕЗОПАСНАЯ (8 ГБ VRAM)"
-            DescEn = "Tuned for 8 GB VRAM cards (768 MB reserve / 1280 MB target). Absorbs Pause/Inventory menu spikes without spilling into PCIe System RAM."
-            DescPt = "Calibrada para GPUs de 8 GB de VRAM (768 MB livre / 1280 MB alvo). Absorve picos de abertura de menus sem estourar para a RAM do sistema."
-            DescRu = "Настроена для видеокарт 8 ГБ (резерв 768 МБ / цель 1280 МБ). Поглощает пики меню без выгрузки в системную ОЗУ через PCIe."
-        },
-        @{
-            Val    = 3
-            NameEn = "AGGRESSIVE (10-12 GB)"
-            NamePt = "AGRESSIVA (10-12 GB)"
-            NameRu = "АГРЕССИВНАЯ (10–12 ГБ)"
-            DescEn = "Tight VRAM margin (384 MB reserve / 768 MB target) with standard distance curve (~12-13 GB typical max). Great for 10-12 GB GPUs or lighter usage on larger cards."
-            DescPt = "Margem reduzida (384 MB livre / 768 MB alvo) com curva de distância padrão (~12-13 GB máx.). Ótima para GPUs de 10-12 GB ou uso moderado em placas maiores."
-            DescRu = "Небольшой запас (резерв 384 МБ / цель 768 МБ) со стандартной кривой дистанции (~12–13 ГБ макс.). Отлично подходит для карт 10–12 ГБ."
-        },
-        @{
-            Val    = 4
-            NameEn = "HIGH VRAM (16 GB+ SAFE)"
-            NamePt = "ALTA VRAM (16 GB+ SEGURA)"
-            NameRu = "ВЫСОКАЯ VRAM (16 ГБ+ БЕЗОП.)"
-            DescEn = "Ideal middle ground for 16-24 GB GPUs (384 MB reserve / 640 MB target + 2x reach curve on High/Ultra). Safely fills 14-18 GB with sharper distant textures while strictly obeying DXGI limits."
-            DescPt = "Meio-termo ideal para GPUs de 16-24 GB (384 MB livre / 640 MB alvo + curva 2x no Alto/Ultra). Aproveita 14-18 GB com texturas distantes mais nítidas sem estourar o limite DXGI."
-            DescRu = "Идеальная середина для видеокарт 16–24 ГБ (резерв 384 МБ / цель 640 МБ + удвоенная дальность на Высоком/Ультра). Безопасно использует 14–18 ГБ без переполнения DXGI."
-        },
-        @{
-            Val    = 5
-            NameEn = "IGNORE LIMIT (24 GB+ / UNSAFE)"
-            NamePt = "IGNORAR LIMITE (24 GB+ / RISCO)"
-            NameRu = "БЕЗ ЛИМИТА (24 ГБ+ / РИСК)"
-            DescEn = "Sets bIgnoreGPUBudget=1 (forces Mip 0 everywhere ignoring DXGI budget). WARNING: can overflow even 16-20 GB GPUs into 30 FPS or long hitches — use High VRAM (16 GB+ Safe) instead."
-            DescPt = "Ativa bIgnoreGPUBudget=1 (força Mip 0 em tudo ignorando o limite DXGI). AVISO: pode estourar até GPUs de 16-20 GB (30 FPS ou travamentos) — prefira Alta VRAM (16 GB+ Segura)."
-            DescRu = "Включает bIgnoreGPUBudget=1 (принудительный Mip 0 везде в обход DXGI). ВНИМАНИЕ: может переполнить даже 16–20 ГБ (падение до 30 FPS/фризы) — используйте Высокую VRAM (16 ГБ+)."
-        }
-    )
-
-# ---------------------------------------------------------------------------
-# 6. Gameplay Option 4: Texture Sharpness / Mip Bias (000804)
+# 4. Gameplay Option 2: Texture Sharpness / Mip Bias (000804)
+#    (FormIDs 000802/000803 retired from menu in v3.3.8; INI-only with vanilla defaults)
 #    Default = 2 (SHARP -0.25 — crispness sweet spot for 1K-2K / 8 GB VRAM)
 # ---------------------------------------------------------------------------
 Write-GameplayOption `
@@ -601,12 +467,6 @@ VirtualMachineAdapter:
     - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Opt_TextureQuality
       Object: 000801:$modKey
-    - MutagenObjectType: ScriptObjectProperty
-      Name: STQC_Opt_StreamingSpeed
-      Object: 000802:$modKey
-    - MutagenObjectType: ScriptObjectProperty
-      Name: STQC_Opt_VramPolicy
-      Object: 000803:$modKey
     - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Opt_MipBias
       Object: 000804:$modKey

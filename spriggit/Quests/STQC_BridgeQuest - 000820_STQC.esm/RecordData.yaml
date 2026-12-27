@@ -9,12 +9,6 @@ VirtualMachineAdapter:
       Name: STQC_Opt_TextureQuality
       Object: 000801:STQC.esm
     - MutagenObjectType: ScriptObjectProperty
-      Name: STQC_Opt_StreamingSpeed
-      Object: 000802:STQC.esm
-    - MutagenObjectType: ScriptObjectProperty
-      Name: STQC_Opt_VramPolicy
-      Object: 000803:STQC.esm
-    - MutagenObjectType: ScriptObjectProperty
       Name: STQC_Opt_MipBias
       Object: 000804:STQC.esm
     - MutagenObjectType: ScriptObjectProperty

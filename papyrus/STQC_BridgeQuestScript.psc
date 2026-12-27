@@ -9,8 +9,6 @@ Scriptname STQC_BridgeQuestScript extends Quest
 
 Group GameplayOptions
     GameplayOption Property STQC_Opt_TextureQuality Auto Const
-    GameplayOption Property STQC_Opt_StreamingSpeed Auto Const
-    GameplayOption Property STQC_Opt_VramPolicy Auto Const
     GameplayOption Property STQC_Opt_MipBias Auto Const
     GameplayOption Property STQC_Opt_LargeTextureOverride Auto Const
     GameplayOption Property STQC_Opt_DistanceReach Auto Const
@@ -65,19 +63,11 @@ Event OnGameplayOptionChanged(GameplayOption[] aChangedOptions)
         return
     endif
     int iQuality = -1
-    int iSpeed = -1
-    int iVram = -1
     int iMip = -1
     int iOverride = -1
     int iReach = -1
     if STQC_Opt_TextureQuality && aChangedOptions.Find(STQC_Opt_TextureQuality) >= 0
         iQuality = ReadIntOpt(STQC_Opt_TextureQuality, 2)
-    endif
-    if STQC_Opt_StreamingSpeed && aChangedOptions.Find(STQC_Opt_StreamingSpeed) >= 0
-        iSpeed = ReadIntOpt(STQC_Opt_StreamingSpeed, 0)
-    endif
-    if STQC_Opt_VramPolicy && aChangedOptions.Find(STQC_Opt_VramPolicy) >= 0
-        iVram = ReadIntOpt(STQC_Opt_VramPolicy, 0)
     endif
     if STQC_Opt_MipBias && aChangedOptions.Find(STQC_Opt_MipBias) >= 0
         iMip = ReadIntOpt(STQC_Opt_MipBias, 2)
@@ -97,9 +87,10 @@ Event OnGameplayOptionChanged(GameplayOption[] aChangedOptions)
     if reachOpt && aChangedOptions.Find(reachOpt) >= 0
         iReach = ReadIntOpt(reachOpt, 0)
     endif
-    if iQuality >= 0 || iSpeed >= 0 || iVram >= 0 || iMip >= 0 || iOverride >= 0 || iReach >= 0
+    if iQuality >= 0 || iMip >= 0 || iOverride >= 0 || iReach >= 0
         if CheckNative(false)
-            STQC_Native.SyncGameplayOptionsV3(iQuality, iSpeed, iVram, iMip, iOverride, iReach)
+            ; Pass -1 for streamingSpeed and vramPolicy so STQC.ini remains the sole owner.
+            STQC_Native.SyncGameplayOptionsV3(iQuality, -1, -1, iMip, iOverride, iReach)
             if iOverride >= 0
                 CancelTimer(805)
                 RefreshSpaceState()

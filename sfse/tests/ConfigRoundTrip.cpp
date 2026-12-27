@@ -24,7 +24,9 @@ int main()
 		        "bDebugLog=0\niMenuLagCooldownMs=010\niPurgeHotkeyVK=0x7B\n"
 		        "bSmartCapPbrAuxMaps=0\niMeshVramGuard=2\nbSmoothDistanceTransitions=0\n"
 		        "bProtectHeroTextures=0\nbCameraAwareTextures=1\nfFirstPersonReachScale=0.85\nfThirdPersonReachScale=1.35\niForceAnisotropic=8\niLooseDdsStagingCache=1\nbLooseDdsDynamicResidency=1\n"
-		        "[TextureQuality]\niTextureQuality=4junk\niMipBias=09\niDistanceReach=5\n";
+		        "[TextureQuality]\niTextureQuality=4junk\niMipBias=09\niDistanceReach=5\n"
+		        "[HeapTuner]\nbEnableHeapTuner=0\niEnableTinyTexturesPool=-1\niGeneralTextureSlabMB=32\niStreamedTextureSlabMB=16\niTinyTextureSlabMB=4\niBufferSlabMB=16\niD3D12MABlockMB=32\niRenderGraphPageMB=64\niUploadBufferSlabMB=32\niUploadTextureSlabMB=16\n"
+		        "[Reflections]\niReflectionProbeResolution=256\niReflectionProbeArraySize=16\n";
 		if (!file) {
 			return 1;
 		}
@@ -40,7 +42,13 @@ int main()
 	          first.upscalerAwareMipBias && first.forceAnisotropic == 8 &&
 	          first.forceLayeredAnisotropic && first.looseDdsStagingCache == 1 && first.looseDdsDynamicResidency &&
 	          first.textureQuality == 2 && first.mipBias == 4 && first.largeTextureOverride == 1 &&
-	          first.distanceReach == 5;
+	          first.distanceReach == 5 &&
+	          !first.heapTuner.enabled && first.heapTuner.enableTinyTexturesPool == -1 &&
+	          first.heapTuner.generalTextureSlabMB == 32 && first.heapTuner.streamedTextureSlabMB == 16 &&
+	          first.heapTuner.tinyTextureSlabMB == 4 && first.heapTuner.bufferSlabMB == 16 &&
+	          first.heapTuner.d3d12maBlockMB == 32 && first.heapTuner.renderGraphPageMB == 64 &&
+	          first.heapTuner.uploadBufferSlabMB == 32 && first.heapTuner.uploadTextureSlabMB == 16 &&
+	          first.heapTuner.reflectionProbeResolution == 256 && first.heapTuner.reflectionProbeArraySize == 16;
 
 	ok = config.UpdateFromGameplayOptions(-1, -1, -1, -1, 0, 2) && ok;
 	config.UpdateFromGameplayOptions(4, 3, 2, 1);
@@ -67,7 +75,13 @@ int main()
 	     last.upscalerAwareMipBias && last.forceAnisotropic == 8 &&
 	     last.forceLayeredAnisotropic && last.looseDdsStagingCache == 1 && last.looseDdsDynamicResidency &&
 	     last.textureQuality == 4 && last.streamingSpeed == 3 && last.vramPolicy == 2 && last.mipBias == 1 &&
-	     last.largeTextureOverride == 0 && last.distanceReach == 2;
+	     last.largeTextureOverride == 0 && last.distanceReach == 2 &&
+	     !last.heapTuner.enabled && last.heapTuner.enableTinyTexturesPool == -1 &&
+	     last.heapTuner.generalTextureSlabMB == 32 && last.heapTuner.streamedTextureSlabMB == 16 &&
+	     last.heapTuner.tinyTextureSlabMB == 4 && last.heapTuner.bufferSlabMB == 16 &&
+	     last.heapTuner.d3d12maBlockMB == 32 && last.heapTuner.renderGraphPageMB == 64 &&
+	     last.heapTuner.uploadBufferSlabMB == 32 && last.heapTuner.uploadTextureSlabMB == 16 &&
+	     last.heapTuner.reflectionProbeResolution == 256 && last.heapTuner.reflectionProbeArraySize == 16;
 
 	// A read-only deployed INI must stay intact across multiple menu edits.
 	const auto revision = fs::last_write_time(ini);
