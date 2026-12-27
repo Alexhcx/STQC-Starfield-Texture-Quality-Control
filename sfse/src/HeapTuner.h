@@ -26,7 +26,7 @@ namespace STQC::HeapTuner
 	{
 		bool          enabled{ true };
 		std::int32_t  enableTinyTexturesPool{ 1 };      // -1=Game INI, 0=Off, 1=On (8 MiB slabs for <=64 KB textures)
-		std::uint32_t generalTextureSlabMB{ 48 };       // gm+0x68 (vanilla 64 MiB; 48 MiB fits 2x 4K BC5/BC7 [21.3 MiB] & 8K BC1 [42.7 MiB] fallback + 12 GB cap)
+		std::uint32_t generalTextureSlabMB{ 16 };       // gm+0x68 (vanilla 64 MiB; 0=untouched)
 		std::uint32_t streamedTextureSlabMB{ 16 };      // gm+0x98 (vanilla 64 MiB; 0=untouched)
 		std::uint32_t tinyTextureSlabMB{ 8 };           // gm+0xA0 (vanilla 8 MiB; 0=untouched)
 		std::uint32_t bufferSlabMB{ 32 };               // gm+0x38 (vanilla 64 MiB; 0=untouched)
