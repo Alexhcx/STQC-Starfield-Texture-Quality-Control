@@ -1,4 +1,9 @@
-﻿<#
+﻿# STQC (Starfield Texture Quality Control)  Copyright (C) 2026  Alexhcx
+#     This program comes with ABSOLUTELY NO WARRANTY; for details type `show w'.
+#     This is free software, and you are welcome to redistribute it
+#     under certain conditions.
+
+<#
 .SYNOPSIS
     Generates the minimal, zero-conflict STQC (Starfield Texture Quality Control) ESM YAML tree:
       - Zero vanilla overrides (Light Master + Localized)

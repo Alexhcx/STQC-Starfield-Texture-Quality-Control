@@ -1,3 +1,8 @@
+# STQC (Starfield Texture Quality Control)  Copyright (C) 2026  Alexhcx
+#     This program comes with ABSOLUTELY NO WARRANTY; for details type `show w'.
+#     This is free software, and you are welcome to redistribute it
+#     under certain conditions.
+
 <#
 .SYNOPSIS
     Builds the SFSE DLL, localized ESM and BA2. See README.md for tool locations.

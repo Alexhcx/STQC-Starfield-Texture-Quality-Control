@@ -1,3 +1,8 @@
+# STQC (Starfield Texture Quality Control)  Copyright (C) 2026  Alexhcx
+#     This program comes with ABSOLUTELY NO WARRANTY; for details type `show w'.
+#     This is free software, and you are welcome to redistribute it
+#     under certain conditions.
+
 <#
 .SYNOPSIS
     Compiles the native SFSE plugin STQC.dll (C++23 + CommonLibSF + spdlog)

@@ -1,3 +1,8 @@
+# STQC (Starfield Texture Quality Control)  Copyright (C) 2026  Alexhcx
+#     This program comes with ABSOLUTELY NO WARRANTY; for details type `show w'.
+#     This is free software, and you are welcome to redistribute it
+#     under certain conditions.
+
 cmake_minimum_required(VERSION 3.26)
 cmake_policy(SET CMP0091 NEW)
 cmake_policy(SET CMP0141 NEW)
